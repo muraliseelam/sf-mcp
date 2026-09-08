@@ -1,7 +1,8 @@
 # sf-mcp — Design
 
-**Status:** Draft, awaiting approval. No implementation code exists yet.
-**Date:** 2026-09-07
+**Status:** Approved and implemented through milestone 8 of §15. Corrections made
+while implementing are marked inline and collected in §17.
+**Date:** 2026-09-07, corrected 2026-09-08
 **Scope of this document:** data model, algorithms, failure modes, fallback rules,
 and the reasoning behind the model-facing tool descriptions.
 
@@ -203,7 +204,24 @@ class SfMcpError extends Error {
 Codes: `NO_ORGS_AUTHENTICATED`, `ORG_NOT_FOUND`, `WRITE_NOT_ALLOWED`,
 `PRODUCTION_WRITE_NOT_ALLOWED`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_EXPIRED`,
 `CONFIRMATION_MISMATCH`, `SOQL_REJECTED`, `CURSOR_INVALID`, `CURSOR_ORG_MISMATCH`,
-`API_LIMIT_EXHAUSTED`, `METADATA_UNPARSEABLE`, `UPSTREAM_ERROR`.
+`API_LIMIT_EXHAUSTED`, `METADATA_UNPARSEABLE`, `RESULT_TOO_LARGE`,
+`PATH_OUTSIDE_PROJECT`, `INVALID_ARGUMENT`, `NOT_FOUND`, `UPSTREAM_ERROR`.
+
+> **Correction (milestone 4).** The last four were missing from this list as
+> first written, and the enum is closed, so the omission was a real gap rather
+> than an oversight in prose:
+>
+> - `RESULT_TOO_LARGE` — §11 row 20 requires refusing rather than truncating
+>   when truncation would mislead, and there was no code to refuse _with_.
+> - `PATH_OUTSIDE_PROJECT` — §16 Q5's confinement needs a code whose remediation
+>   is "use a different path", not "retry".
+> - `INVALID_ARGUMENT` — a schema checks shape, not validity. A deploy id that is
+>   not a deploy id, a `modifiedSince` that is not ISO-8601, and two mutually
+>   exclusive arguments both supplied are all well-typed and all wrong, and §11's
+>   "name both the failure and the fix" needs somewhere to say so.
+> - `NOT_FOUND` — distinct from `ORG_NOT_FOUND`, which is about the org itself.
+>   The remediation for one is "check `targetOrg`" and for the other "check the
+>   name"; collapsing them would have made both worse.
 
 Every error surfaces to the model as text containing `code`, `message`, and
 `remediation` — MCP clients show this to the model, so remediation text is part of the
@@ -254,6 +272,16 @@ HTTP specifics:
 - Binds loopback unless `--host` is passed. Passing a non-loopback host without
   `--allow-remote` is refused with a message explaining that this server holds an
   authenticated Salesforce session and must not be exposed on a network interface.
+  `--port 0` asks the operating system for a free port, and the server prints the one it
+  was given.
+- **Origin and Host are validated on every request, loopback included** (added in
+  milestone 7; §6 as first written covered only the bind). A local MCP server is not
+  attacked over the network — it is attacked through the browser. Any page the user
+  visits can issue a cross-origin `POST http://127.0.0.1:3000/mcp`, and if the server
+  answers, that page is talking to the user's org; a firewall cannot help, because the
+  request comes from inside the machine. So a request is served only when its `Origin` is
+  absent (every native MCP client) or loopback, **and** its `Host` is loopback.
+  `--allow-remote` relaxes both, and nothing else.
 - No auth layer of our own. Documented plainly in README limitations: HTTP mode is for
   local clients; put it behind your own proxy if you need more.
 
@@ -279,6 +307,11 @@ This is the part that decides whether the server is usable. The rule:
 - Estimator: `ceil(utf8Bytes / 3.4)` for JSON payloads. Deliberately pessimistic —
   measured against a corpus of real describe/query JSON in `test/bench`, and the
   measured ratio will be recorded in the README (no numbers stated until measured).
+  **The bytes are the bytes of the serialized response**, not of that response
+  re-encoded as a JSON string; the two differ by roughly a tenth, because a JSON
+  payload is about a tenth quotes, and using the wrong one made the final fit-proof
+  stricter than the writer's own accounting and fired the drop path on pages that
+  genuinely fitted (found in milestone 6).
 - Enforcement is **structural, not a post-hoc string trim**: builders emit items one at
   a time into a `BudgetedWriter` that refuses the item that would breach the cap and
   records it as withheld. We never produce a syntactically broken JSON payload by
@@ -296,7 +329,7 @@ cursor = base64url(json({
   v: 1,
   k: 'soql' | 'metadata' | 'fields' | 'blob',
   o: <sha256(orgId18).slice(0,16)>,   // binds the cursor to one org
-  s: <kind-specific state>,           // SOQL: nextRecordsUrl; metadata: type+index; blob: byteOffset
+  s: <kind-specific state>,           // SOQL: {nextRecordsUrl, skipInBatch, …}; metadata: type+index; blob: byteOffset
   h: <sha256 of the originating request's normalized params>,
   t: <issued epoch ms>
 }))
@@ -336,8 +369,35 @@ cap and is also cheaper for the org.
 ```
 
 `totalSize` comes free from the REST query response, so `withheld` is exact here.
-For Metadata API listings there is no total, so `withheld: 'unknown'` and the hint says
-so rather than inventing a number.
+
+> **Correction (milestone 3).** The cursor state described above — a bare
+> `nextRecordsUrl` — **cannot express where a page actually stopped**, and using
+> it loses rows silently.
+>
+> A REST query returns up to 2,000 rows per batch and hands back a
+> `nextRecordsUrl` for the batch _after_ the one you are reading. If the token
+> budget stops a page 120 rows into a 2,000-row batch, resuming from that
+> locator skips the remaining 1,880 — and nothing in the response looks wrong,
+> because `totalSize` still reads 50,000.
+>
+> So `SoqlCursorState` records the locator that **produced** the batch we
+> stopped inside (`null` for the first batch, which has no locator) plus
+> `skipInBatch`, and resuming re-fetches that batch and skips forward. One extra
+> API call on resume, and every row is returned exactly once.
+>
+> `OFFSET` is not an alternative: SOQL caps it at 2,000 rows, so an offset-based
+> pager structurally cannot walk a 50,000-row result.
+>
+> The invariant is a test, not an argument: `soql_query` walks a 6,000-row chain
+> across batch boundaries and asserts every id comes back exactly once.
+
+> **Correction (milestone 4).** "For Metadata API listings there is no total, so
+> `withheld: 'unknown'`" was written here and is too pessimistic. `list_metadata`
+> takes a **bounded** `types[]`, fetches and memoises the listing for each type,
+> and pages in memory — so it knows the matched total exactly and reports an
+> exact `withheld`. `'unknown'` remains in the type and remains the honest answer
+> where a total genuinely is not available; it is not the blanket rule for
+> metadata that this paragraph claimed.
 
 ### 7.4 The 900-field describe case
 
@@ -507,19 +567,19 @@ ceiling, because a model that knows `maxRows` is capped at 2,000 will not ask fo
 All schemas are zod. All tools accept `targetOrg?: string`. All list/query tools accept
 `cursor?: string`. All return `Envelope<T>`.
 
-| Tool                | Tier | Key inputs                                                         | Bound                                        |
-| ------------------- | ---- | ------------------------------------------------------------------ | -------------------------------------------- |
-| `describe_object`   | 0    | `object`, `verbose?`, `fieldFilter?`                               | ranked shape (§7.4)                          |
-| `soql_query`        | 0    | `soql`, `binds?`, `maxRows?`                                       | 200 rows default / 2,000 hard / token budget |
-| `list_metadata`     | 0    | `types[]`, `namePattern?`, `modifiedSince?`                        | budget-bounded page + cursor                 |
-| `retrieve_metadata` | 0    | `components[]`, `asFiles?`                                         | per-component byte cap + blob cursor         |
-| `diff_orgs`         | 0    | `sourceOrg`, `targetOrg`, `types[]`, `mode: 'presence'\|'content'` | O(n); content mode capped at 200 components  |
-| `list_apex_classes` | 0    | `namePattern?`, `includeBodyStats?`, `modifiedSince?`              | paged, name+size only by default             |
-| `explain_flow`      | 0    | `flowName` or `xml`, `maxSteps?`                                   | ordered steps, capped                        |
-| `org_limits`        | 0    | `filter?`                                                          | small by construction                        |
-| `get_deploy_status` | 0    | `deployId`, `includeFailuresOnly?`                                 | failures first, capped                       |
-| `deploy_validate`   | 1    | `sourcePath` or `components[]`, `testLevel`                        | returns `deployId` immediately               |
-| `run_apex_tests`    | 1    | `classNames[]?`, `suiteNames[]?`, `testLevel`, `synchronous?`      | returns `testRunId`; results paged           |
+| Tool                | Tier | Key inputs                                                           | Bound                                        |
+| ------------------- | ---- | -------------------------------------------------------------------- | -------------------------------------------- |
+| `describe_object`   | 0    | `object`, `verbose?`, `fieldFilter?`                                 | ranked shape (§7.4)                          |
+| `soql_query`        | 0    | `soql`, `binds?`, `maxRows?`                                         | 200 rows default / 2,000 hard / token budget |
+| `list_metadata`     | 0    | `types[]`, `namePattern?`, `modifiedSince?`                          | budget-bounded page + cursor                 |
+| `retrieve_metadata` | 0    | `components[]`, `asFiles?`                                           | per-component byte cap + blob cursor         |
+| `diff_orgs`         | 0    | `sourceOrg`, `targetOrg`, `types[]`, `mode: 'presence'\|'content'`   | O(n); content mode capped at 200 components  |
+| `list_apex_classes` | 0    | `namePattern?`, `includeBodyStats?`, `modifiedSince?`                | paged, name+size only by default             |
+| `explain_flow`      | 0    | `flowName` or `xml`, `maxSteps?`                                     | ordered steps, capped                        |
+| `org_limits`        | 0    | `filter?`                                                            | small by construction                        |
+| `get_deploy_status` | 0    | `deployId`, `includeFailuresOnly?`                                   | failures first, capped                       |
+| `deploy_validate`   | 1    | `sourcePath`, `components[]?` (filter), `testLevel`, `wait?`         | returns `deployId` immediately               |
+| `run_apex_tests`    | 1    | `classNames[]?`, `suiteNames[]?`, `testLevel`, `testRunId?`, `wait?` | returns `testRunId`; results paged           |
 
 Notes on individual tools:
 
@@ -539,6 +599,32 @@ Notes on individual tools:
   the MCP client or hold the connection for 20 minutes. Server-side polling of long
   Metadata API operations (with exponential backoff, 1s → 30s cap) exists only behind an
   explicit `wait` parameter with a hard 120s ceiling, and streams progress notifications.
+  Waiting the full 120 seconds costs eight status calls, not 120.
+
+> **Correction (milestone 6).** Two of the inputs listed in the table above are
+> not buildable as written, and the table has been corrected.
+>
+> **`deploy_validate`: `sourcePath` _or_ `components[]`.** A Metadata API deploy
+> needs _source_ to deploy, and a bare list of component names is not source —
+> there would be nothing to send. What `components[]` can usefully mean here is a
+> **filter**: resolve the components under `sourcePath` and validate only the ones
+> named. So `sourcePath` is required and `components[]` is optional and narrows
+> it. `sourcePath` goes through `resolveInsideProject` (Q5) before anything
+> reaches the org.
+>
+> **`run_apex_tests`: `synchronous?`.** A synchronous Tooling test run holds the
+> HTTP request open for the whole run, which is exactly what the paragraph
+> immediately above forbids, and its timeout belongs to the org rather than to
+> us. `wait` gives a caller the same "results in one call" affordance with a
+> bound this server controls, a documented fallback, and no held connection —
+> so `synchronous` is not offered.
+>
+> In its place `run_apex_tests` gains **`testRunId`**, which reads an existing run
+> and **enqueues nothing**. That is what makes paging safe here: a second page
+> must never be a second test run. `deploy_validate` has no cursor for the same
+> reason inverted — calling it again _is_ how you start another validation, so
+> its truncation hint points at `get_deploy_status`, which is Tier 0, pages
+> properly, and costs one API call.
 
 ### 9.3 `explain_flow` — parsing rules
 
@@ -614,6 +700,7 @@ The table is the contract. Every row gets a test.
 | 10  | SOQL contains DML token                            | lexer guard                     | `SOQL_REJECTED` naming the token and its position                                | ✅             |
 | 11  | Bind/placeholder mismatch                          | pre-flight                      | `SOQL_REJECTED`; no partial substitution                                         | ✅             |
 | 12  | API limit ≥95% consumed                            | `limits()` before Tier 1 calls  | refuse Tier 1 with `API_LIMIT_EXHAUSTED` + current usage; Tier 0 warns in `meta` | ✅             |
+| 12a | `/limits` itself unreadable                        | the call throws                 | **proceed**, and report the org's reason in the response as `apiBudgetUnknown`   | ✅ see below   |
 | 13  | Metadata API rate limit (`REQUEST_LIMIT_EXCEEDED`) | error code                      | backoff 1s→30s, max 4 retries, then surface with remaining-limit numbers         | ✅             |
 | 14  | Deploy poll exceeds `wait`                         | timer                           | return `deployId` + "still running, poll `get_deploy_status`" — **not** an error | ✅             |
 | 15  | Flow XML malformed                                 | parser throw                    | `METADATA_UNPARSEABLE`; **no partial step list**                                 | ✅             |
@@ -625,8 +712,21 @@ The table is the contract. Every row gets a test.
 | 21  | Non-source-tracked org                             | no tracking                     | all tools work; tracking-dependent shortcuts simply aren't used                  | ✅             |
 | 22  | Telemetry endpoint down                            | fetch fail                      | swallowed _silently and only here_, 2s timeout, never affects the tool result    | ✅             |
 
+**Row 12a (added in milestone 6).** Row 12 as first written did not say what happens
+when the `/limits` call it depends on _fails_. `/limits` needs "View Setup and
+Configuration", which a restricted integration user — exactly the kind of user an admin
+gives an agent — may not have. Failing closed there would make every Tier 1 tool
+unusable for the most careful configuration, in exchange for a control the org enforces
+itself regardless: this gate is an early, legible refusal, not the actual limit. So the
+call proceeds and the reason travels back in the response, which is reporting rather
+than swallowing.
+
 Row 22 is the one deliberate exception to "never swallow an error" and it is narrowly
-scoped to the telemetry fire-and-forget path, with a comment saying so.
+scoped to the telemetry fire-and-forget path, with a comment saying so. Progress
+notifications (§9.2) are a second, equally narrow one, added in milestone 6: a progress
+notification is advisory, a transport that cannot carry it cannot carry the tool result
+either, and an unhandled rejection there would take the process down. The reporter
+latches off after one failure rather than retrying into a dead transport.
 
 Row 20 states the general principle: **when truncation would produce a misleading answer
 rather than an incomplete one, refuse instead of truncating.** A truncated diff reads as
@@ -721,6 +821,7 @@ confirm this matches your intent, Q4.)_
 ## 15. Milestones
 
 Each is a reviewable increment ending in a conventional commit and a green CI run.
+Milestones 1–8 are complete; 9 is the README.
 
 1. `chore: scaffold` — TS strict, vitest, eslint, tsup, GH Actions (lint+test+build), MIT
    LICENSE, CONTRIBUTING, semantic-release.
@@ -757,7 +858,46 @@ Default is to keep it.
 reading of it — and there is no endpoint yet. Ship §13 with the endpoint configurable and
 unset (so it is provably inert), or leave telemetry out of v1 entirely?
 
-**Q5 (small).** `sourcePath`-based tools (`deploy_validate`, `retrieve_metadata --asFiles`)
-touch the local filesystem. Confine them to the client's CWD / an explicit
-`--project-dir`, or allow any absolute path? My recommendation: confine to
-`--project-dir` (defaulting to CWD) and reject traversal outside it.
+**Q5 (small). ANSWERED AND IMPLEMENTED — milestone 4.** `sourcePath`-based tools
+(`deploy_validate`, `retrieve_metadata --asFiles`) touch the local filesystem.
+Confine them to the client's CWD / an explicit `--project-dir`, or allow any
+absolute path?
+
+**Decided: confine to `--project-dir`, defaulting to CWD, and reject traversal
+outside it.** The reasoning that settled it: this server runs with the user's own
+filesystem rights, so an unconfined path argument grants a model read and write
+access to everything the user has — a far larger grant than "let an agent look at
+my Salesforce org", and one nobody asked for when they added an MCP server.
+
+`resolveInsideProject` in `src/util/paths.ts` implements it. Two details that
+matter and are easy to get wrong:
+
+- The check is on the **resolved** path, not the input text. Rejecting inputs
+  that merely contain `..` both misses `/etc/passwd` and rejects the legitimate
+  `src/../src/classes`.
+- Containment is tested with `path.relative`, not a string prefix. A prefix test
+  says `/home/work-secrets` is inside `/home/work`; appending a separator fixes
+  that one case and is still wrong for drive-relative paths on Windows.
+
+An escaping path is `PATH_OUTSIDE_PROJECT` naming the root, raised **before**
+anything reaches the org — so a bad path never starts a validation.
+
+---
+
+## 17. Corrections to this document
+
+Four things in this document were wrong, were found while implementing it, and
+are corrected inline above at the point where they were stated. They are
+collected here so a reader who has this document open in a review does not have
+to find them.
+
+| §           | What it said                                                                                      | What is true                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| §7.2 / §7.3 | SOQL cursor state is a `nextRecordsUrl`                                                           | That cannot express mid-batch resume and silently loses rows; it stores the locator that produced the current batch plus `skipInBatch` |
+| §4.1        | A closed error enum of 13 codes                                                                   | Four more are required by §11 and §16 Q5: `RESULT_TOO_LARGE`, `PATH_OUTSIDE_PROJECT`, `INVALID_ARGUMENT`, `NOT_FOUND`                  |
+| §7.3        | Metadata listings always report `withheld: 'unknown'`                                             | With a bounded `types[]` the total is known exactly, and `list_metadata` reports it                                                    |
+| §9.2        | `deploy_validate` takes `sourcePath` **or** `components[]`; `run_apex_tests` takes `synchronous?` | Neither is buildable as written — see the correction in §9.2                                                                           |
+
+None of the four is a stylistic quibble: the first loses data, the second makes
+required behaviour unrepresentable, the third makes an exact answer read as an
+unknown one, and the fourth describes calls the APIs do not support.
