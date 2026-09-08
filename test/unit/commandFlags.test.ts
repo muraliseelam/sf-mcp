@@ -14,12 +14,17 @@ import { parseConfig } from '../../src/config.js';
 import { toArgv } from '../../src/commands/mcp/start.js';
 import { SafetyTier } from '../../src/safety/tiers.js';
 
+/** Every flag at the default oclif hands the command. */
 const BASE = {
   'allow-write': false,
   'allow-production-write': false,
   'max-response-tokens': 6_000,
   telemetry: false,
   'telemetry-print': false,
+  http: false,
+  port: 3_000,
+  host: '127.0.0.1',
+  'allow-remote': false,
 };
 
 function configFrom(flags: Parameters<typeof toArgv>[0]) {
@@ -97,5 +102,55 @@ describe('both front doors agree', () => {
     expect(config.projectDir).toBe(
       parseConfig({ argv: ['--project-dir', 'force-app'], env: {}, cwd: '/work' }).projectDir,
     );
+  });
+});
+
+describe('toArgv: HTTP flags', () => {
+  it('emits no transport flags at all for the default stdio run', () => {
+    // oclif always supplies `--port` and `--host` defaults. Forwarding them
+    // without `--http` would make parseConfig's loopback check reason about a
+    // server that binds nothing.
+    expect(toArgv(BASE)).not.toContain('--port');
+    expect(toArgv(BASE)).not.toContain('--host');
+    expect(toArgv(BASE)).not.toContain('--http');
+  });
+
+  it('emits the port and host alongside --http', () => {
+    expect(toArgv({ ...BASE, http: true, port: 8_080 })).toEqual([
+      '--max-response-tokens',
+      '6000',
+      '--http',
+      '--port',
+      '8080',
+      '--host',
+      '127.0.0.1',
+    ]);
+  });
+
+  it('round-trips an HTTP run through the same parser the npx entry uses', () => {
+    const config = configFrom({ ...BASE, http: true, port: 8_080 });
+
+    expect(config.transport).toMatchObject({
+      kind: 'http',
+      port: 8_080,
+      host: '127.0.0.1',
+      allowRemote: false,
+    });
+  });
+
+  it('refuses a non-loopback host without --allow-remote, exactly as npx does', () => {
+    expect(() => configFrom({ ...BASE, http: true, host: '0.0.0.0' })).toThrow(
+      /Refusing to bind 0\.0\.0\.0/,
+    );
+  });
+
+  it('permits a non-loopback host once --allow-remote is explicit', () => {
+    const config = configFrom({ ...BASE, http: true, host: '0.0.0.0', 'allow-remote': true });
+
+    expect(config.transport).toMatchObject({ host: '0.0.0.0', allowRemote: true });
+  });
+
+  it('carries --allow-remote even without --http, so the refusal reads the same', () => {
+    expect(toArgv({ ...BASE, 'allow-remote': true })).toContain('--allow-remote');
   });
 });
