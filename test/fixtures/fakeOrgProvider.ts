@@ -5,8 +5,10 @@
  * org" a property of the architecture rather than of everyone's discipline.
  */
 
+import type { EnqueueApexTestsRequest } from '../../src/salesforce/apexTests.js';
 import { toOrgIdentity, type OrganizationRow } from '../../src/salesforce/orgIdentity.js';
 import type {
+  DeployStartResult,
   DeployStatusResult,
   DescribeSObjectResult,
   FileProperties,
@@ -14,11 +16,14 @@ import type {
   OrgConnection,
   OrgLimit,
   OrgProvider,
+  OrgWriteConnection,
   QueryResult,
   ResolvedConnection,
   RetrieveMetadataInput,
   RetrieveMetadataResult,
   RetrievedFile,
+  ValidateDeployInput,
+  WriteOrgProvider,
 } from '../../src/salesforce/orgProvider.js';
 import type { AuthorizedOrg } from '../../src/salesforce/orgResolution.js';
 import type { OrgIdentity } from '../../src/types.js';
@@ -55,11 +60,33 @@ export interface FakeOrgProviderOptions {
    * single call fail without replacing the whole fixture.
    */
   failures?: Readonly<Partial<Record<keyof OrgConnection, Error>>>;
+
+  // --- The write surface -----------------------------------------------------
+
+  /** The deploy id `validateDeploy` hands back. */
+  deployId?: string;
+  /** Components the source is pretended to resolve to. */
+  deployComponentCount?: number;
+  /** The test run id `enqueueApexTests` hands back. */
+  testRunId?: string;
+  /**
+   * Thrown by a write member, so a rate-limit or refusal test can fail exactly
+   * one call. A function form lets a test fail the first N attempts and then
+   * succeed, which is how the retry curve is exercised.
+   */
+  writeFailures?: Readonly<
+    Partial<Record<keyof OrgWriteConnection, Error | ((attempt: number) => Error | null)>>
+  >;
 }
 
-export interface FakeOrgProvider extends OrgProvider {
+export interface FakeOrgProvider extends OrgProvider, WriteOrgProvider {
   /** Call counts, so a test can assert that startup opened no connection. */
-  calls: { listAuthorizations: number; getDefaultTarget: number; getConnection: number };
+  calls: {
+    listAuthorizations: number;
+    getDefaultTarget: number;
+    getConnection: number;
+    getWriteConnection: number;
+  };
   /** Every SOQL string the fake was asked for, in order. */
   queries: string[];
   /** Every non-query call, so a test can assert what was cached and what was not. */
@@ -70,6 +97,16 @@ export interface FakeOrgProvider extends OrgProvider {
     limits: number;
     deploy: number;
   };
+  /**
+   * Every side effect, so a test can prove one did **not** happen. This is the
+   * counter that makes "a refused call enqueues nothing" an assertion rather
+   * than an assumption.
+   */
+  writes: { validateDeploy: number; enqueueApexTests: number };
+  /** The exact arguments of every validation, so `checkOnly` can be asserted. */
+  validations: ValidateDeployInput[];
+  /** The exact arguments of every test enqueue. */
+  enqueuedTestRuns: EnqueueApexTestsRequest[];
 }
 
 export const SANDBOX_ROW: OrganizationRow = {
@@ -81,9 +118,17 @@ export const SANDBOX_ROW: OrganizationRow = {
 };
 
 export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgProvider {
-  const calls = { listAuthorizations: 0, getDefaultTarget: 0, getConnection: 0 };
+  const calls = {
+    listAuthorizations: 0,
+    getDefaultTarget: 0,
+    getConnection: 0,
+    getWriteConnection: 0,
+  };
   const queries: string[] = [];
   const apiCalls = { describe: 0, listMetadata: 0, retrieve: 0, limits: 0, deploy: 0 };
+  const writes = { validateDeploy: 0, enqueueApexTests: 0 };
+  const validations: ValidateDeployInput[] = [];
+  const enqueuedTestRuns: EnqueueApexTestsRequest[] = [];
   const identity = options.identity ?? toOrgIdentity(SANDBOX_ROW);
 
   function failIfAsked(member: keyof OrgConnection): void {
@@ -188,6 +233,38 @@ export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgPr
     },
   };
 
+  /**
+   * The write surface, as a **separate object**. Mirroring the production split
+   * matters here: if the fake bolted the write members onto `connection`, a
+   * Tier 0 tool could reach them in a test and the test suite would be proving
+   * something the shipped types do not.
+   */
+  function failWriteIfAsked(member: keyof OrgWriteConnection, attempt: number): void {
+    const configured = options.writeFailures?.[member];
+    if (configured === undefined) return;
+    const failure = typeof configured === 'function' ? configured(attempt) : configured;
+    if (failure !== null) throw failure;
+  }
+
+  const writeConnection: OrgWriteConnection = {
+    validateDeploy(input: ValidateDeployInput): Promise<DeployStartResult> {
+      writes.validateDeploy += 1;
+      validations.push(input);
+      failWriteIfAsked('validateDeploy', writes.validateDeploy);
+      return Promise.resolve({
+        deployId: options.deployId ?? '0Af000000000001AAA',
+        componentCount: options.deployComponentCount ?? input.include.length,
+      });
+    },
+
+    enqueueApexTests(request: EnqueueApexTestsRequest): Promise<{ testRunId: string }> {
+      writes.enqueueApexTests += 1;
+      enqueuedTestRuns.push(request);
+      failWriteIfAsked('enqueueApexTests', writes.enqueueApexTests);
+      return Promise.resolve({ testRunId: options.testRunId ?? '707000000000001AAA' });
+    },
+  };
+
   const resolved: ResolvedConnection = {
     connection,
     identity,
@@ -199,6 +276,9 @@ export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgPr
     calls,
     queries,
     apiCalls,
+    writes,
+    validations,
+    enqueuedTestRuns,
 
     listAuthorizations(): Promise<readonly AuthorizedOrg[]> {
       calls.listAuthorizations += 1;
@@ -218,6 +298,11 @@ export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgPr
       const perAlias = options.identitiesByAlias?.[requested];
       if (perAlias === undefined) return Promise.resolve(resolved);
       return Promise.resolve({ ...resolved, alias: requested, identity: perAlias });
+    },
+
+    getWriteConnection(): Promise<OrgWriteConnection> {
+      calls.getWriteConnection += 1;
+      return Promise.resolve(writeConnection);
     },
   };
 }

@@ -15,9 +15,15 @@ import { z } from 'zod';
 import { parseConfig, type ServerConfig } from '../../src/config.js';
 import { SafetyTier } from '../../src/safety/tiers.js';
 import { buildServer } from '../../src/server/createServer.js';
-import type { ToolDefinition } from '../../src/server/registry.js';
+import { MAX_PROGRESS_NOTIFICATIONS, type ToolDefinition } from '../../src/server/registry.js';
 import { fakeOrgProvider } from '../fixtures/fakeOrgProvider.js';
-import { V1_TOOL_NAMES } from '../../src/tools/index.js';
+import { virtualClock } from '../fixtures/harness.js';
+import {
+  ALL_TOOL_NAMES,
+  TIER_0_TOOL_NAMES,
+  TIER_1_TOOL_NAMES,
+  V1_TOOL_NAMES,
+} from '../../src/tools/index.js';
 
 const READ_TOOL: ToolDefinition = {
   name: 'soql_query',
@@ -175,10 +181,17 @@ describe('buildServer', () => {
     expect(first.processNonce).not.toBe(second.processNonce);
   });
 
-  it('registers all nine Tier 0 tools from the real v1 catalog', () => {
+  it('registers the nine Tier 0 tools from the real catalog and withholds the two Tier 1 ones', () => {
     const built = buildServer({ orgProvider: fakeOrgProvider() }, config());
 
-    expect(built.registration.registered).toEqual([...V1_TOOL_NAMES]);
+    expect(built.registration.registered).toEqual([...TIER_0_TOOL_NAMES]);
+    expect(built.registration.withheld.map((tool) => tool.name)).toEqual([...TIER_1_TOOL_NAMES]);
+  });
+
+  it('registers all eleven once --allow-write is passed', () => {
+    const built = buildServer({ orgProvider: fakeOrgProvider() }, config(['--allow-write']));
+
+    expect(built.registration.registered).toEqual([...ALL_TOOL_NAMES]);
     expect(built.registration.withheld).toEqual([]);
   });
 
@@ -237,6 +250,132 @@ describe('the real v1 catalog over a handshake', () => {
       'org://limits',
     ]);
 
+    await client.close();
+  });
+});
+
+describe('the Tier 1 tools over a handshake', () => {
+  /** A server over the real catalog, with the fake org behind it. */
+  async function connectReal(argv: string[] = []) {
+    const provider = fakeOrgProvider({ deployId: '0Af000000000002AAA' });
+    // A virtual clock, so a 60-second `wait` runs in microseconds and no test
+    // here touches a real timer.
+    const clock = virtualClock();
+    const built = buildServer(
+      {
+        orgProvider: provider,
+        writeProvider: provider,
+        processNonce: 'test-nonce',
+        version: '0.1.0',
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+      config(argv),
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    await Promise.all([built.server.connect(serverTransport), client.connect(clientTransport)]);
+    return { client, provider };
+  }
+
+  it('hides both Tier 1 tools from tools/list by default', async () => {
+    const { client } = await connectReal();
+
+    const { tools } = await client.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual([...TIER_0_TOOL_NAMES].sort());
+    for (const name of TIER_1_TOOL_NAMES) {
+      expect(tools.map((tool) => tool.name)).not.toContain(name);
+    }
+    await client.close();
+  });
+
+  it('lists all eleven under --allow-write, each with a description and a schema', async () => {
+    const { client } = await connectReal(['--allow-write']);
+
+    const { tools } = await client.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual([...ALL_TOOL_NAMES].sort());
+    for (const tool of tools) {
+      expect(tool.description ?? '').not.toBe('');
+      expect(tool.inputSchema).toBeDefined();
+    }
+    await client.close();
+  });
+
+  it('says in instructions which flag would enable the withheld Tier 1 tools', async () => {
+    const { client } = await connectReal();
+
+    const instructions = client.getInstructions() ?? '';
+
+    expect(instructions).toContain('deploy_validate');
+    expect(instructions).toContain('run_apex_tests');
+    expect(instructions).toContain('--allow-write');
+    await client.close();
+  });
+
+  it('calls a Tier 1 tool end to end and starts exactly one validation', async () => {
+    const { client, provider } = await connectReal(['--allow-write']);
+
+    const result = await client.callTool({
+      name: 'deploy_validate',
+      arguments: { sourcePath: 'force-app' },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(provider.writes.validateDeploy).toBe(1);
+    expect(provider.validations[0]?.options.checkOnly).toBe(true);
+    await client.close();
+  });
+
+  it('reports a withheld Tier 1 tool as not found, not as forbidden', async () => {
+    const { client, provider } = await connectReal();
+
+    const result = await client.callTool({
+      name: 'run_apex_tests',
+      arguments: { classNames: ['AccountServiceTest'] },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain('not found');
+    // The point: not registered means nothing reached the org either.
+    expect(provider.writes.enqueueApexTests).toBe(0);
+    await client.close();
+  });
+
+  it('streams progress notifications to a client that asked for them', async () => {
+    const { client } = await connectReal(['--allow-write']);
+    const seen: { progress: number; message?: string }[] = [];
+
+    await client.callTool(
+      { name: 'deploy_validate', arguments: { sourcePath: 'force-app', wait: 60 } },
+      undefined,
+      {
+        onprogress: (progress) => {
+          seen.push({
+            progress: progress.progress,
+            ...(progress.message === undefined ? {} : { message: progress.message }),
+          });
+        },
+      },
+    );
+
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]?.message).toContain('Validating');
+    // Bounded by construction, whatever the poll count.
+    expect(seen.length).toBeLessThanOrEqual(MAX_PROGRESS_NOTIFICATIONS);
+    await client.close();
+  });
+
+  it('sends no progress to a client that did not ask, and still answers', async () => {
+    const { client } = await connectReal(['--allow-write']);
+
+    const result = await client.callTool({
+      name: 'deploy_validate',
+      arguments: { sourcePath: 'force-app', wait: 60 },
+    });
+
+    expect(result.isError).not.toBe(true);
     await client.close();
   });
 });

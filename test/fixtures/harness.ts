@@ -7,8 +7,10 @@
  */
 
 import { parseConfig, type ServerConfig } from '../../src/config.js';
+import { estimateTokensOfJson } from '../../src/context/budget.js';
 import { buildToolCatalog } from '../../src/tools/index.js';
-import { createToolCaches, type ToolContext } from '../../src/tools/runtime.js';
+import { createToolCaches } from '../../src/tools/runtime.js';
+import type { WriteToolContext } from '../../src/tools/writeRuntime.js';
 import type { ToolDefinition, ToolResult } from '../../src/server/registry.js';
 import type { Envelope } from '../../src/types.js';
 import { fakeOrgProvider, SANDBOX_ROW, type FakeOrgProviderOptions } from './fakeOrgProvider.js';
@@ -21,10 +23,46 @@ export interface HarnessOptions extends FakeOrgProviderOptions {
   argv?: string[];
 }
 
+/**
+ * A clock that only moves when something sleeps on it.
+ *
+ * This is what makes the polling tests honest *and* instant: a two-minute
+ * backoff curve is walked in microseconds, and `delays` records the exact
+ * sequence, so a test asserts the curve rather than trusting it. Nothing in the
+ * suite may wait on a real timer — a test that did would be slow and would still
+ * not prove the delays were the ones intended.
+ */
+export interface VirtualClock {
+  now: () => number;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Every sleep requested, in order, in milliseconds. */
+  delays: number[];
+  /** Advances the clock without sleeping, for setting up a deadline. */
+  advance: (ms: number) => void;
+}
+
+export function virtualClock(startAt = FROZEN_NOW): VirtualClock {
+  let current = startAt;
+  const delays: number[] = [];
+  return {
+    now: () => current,
+    sleep: (ms) => {
+      delays.push(ms);
+      current += ms;
+      return Promise.resolve();
+    },
+    delays,
+    advance: (ms) => {
+      current += ms;
+    },
+  };
+}
+
 export interface Harness {
-  ctx: ToolContext;
+  ctx: WriteToolContext;
   provider: ReturnType<typeof fakeOrgProvider>;
   config: ServerConfig;
+  clock: VirtualClock;
   tool: (name: string) => ToolDefinition;
   /** Calls a tool and parses its envelope. Throws if the tool returned an error. */
   call: <T = unknown>(name: string, args?: Record<string, unknown>) => Promise<Envelope<T>>;
@@ -44,9 +82,11 @@ export function harness(options: HarnessOptions = {}): Harness {
     ...providerOptions,
   });
   const config = parseConfig({ argv, env: {}, cwd: '/work' });
+  const clock = virtualClock();
 
-  const ctx: ToolContext = {
+  const ctx: WriteToolContext = {
     orgProvider: provider,
+    writeProvider: provider,
     config,
     telemetry: {
       record: () => undefined,
@@ -54,8 +94,12 @@ export function harness(options: HarnessOptions = {}): Harness {
       shutdown: () => Promise.resolve(),
     },
     identity: { installId: 'test-install', version: '0.1.0', nodeMajor: 22, platform: 'linux' },
+    // Cursor issue and expiry stay frozen — every existing test depends on it —
+    // while the poll loop reads the virtual clock, which only moves when
+    // something sleeps.
     caches: createToolCaches(() => FROZEN_NOW),
-    now: () => FROZEN_NOW,
+    now: clock.now,
+    sleep: clock.sleep,
   };
 
   const catalog = buildToolCatalog(ctx);
@@ -75,6 +119,7 @@ export function harness(options: HarnessOptions = {}): Harness {
     ctx,
     provider,
     config,
+    clock,
     tool,
     raw,
     async call<T>(name: string, args: Record<string, unknown> = {}): Promise<Envelope<T>> {
@@ -96,7 +141,13 @@ export function harness(options: HarnessOptions = {}): Harness {
   };
 }
 
-/** Every tool's response must fit the configured budget; this is the proof. */
+/**
+ * Tokens of a tool result, on the same scale the runtime proves against.
+ *
+ * `estimateTokensOfJson`, not `estimateTokens`: the latter would measure the
+ * response re-encoded as a JSON string literal, which is roughly a tenth larger
+ * than the text that actually reaches the model.
+ */
 export function envelopeTokens(result: ToolResult): number {
-  return Math.ceil((result.content[0]?.text ?? '').length / 4);
+  return estimateTokensOfJson(result.content[0]?.text ?? '');
 }

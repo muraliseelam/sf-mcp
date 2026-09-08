@@ -14,12 +14,15 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import type { ServerConfig } from '../config.js';
+import { SfMcpError } from '../errors.js';
 import { createProcessNonce } from '../safety/writeGate.js';
-import type { OrgProvider } from '../salesforce/orgProvider.js';
+import type { OrgProvider, WriteOrgProvider } from '../salesforce/orgProvider.js';
+import { realSleep } from '../salesforce/polling.js';
 import type { Telemetry } from '../telemetry/telemetry.js';
 import { NoopTelemetry } from '../telemetry/telemetry.js';
 import { buildToolCatalog } from '../tools/index.js';
-import { createToolCaches, type TelemetryIdentity, type ToolContext } from '../tools/runtime.js';
+import { createToolCaches, type TelemetryIdentity } from '../tools/runtime.js';
+import type { WriteToolContext } from '../tools/writeRuntime.js';
 import { buildInstructions } from './instructions.js';
 import { registerResources } from './resources.js';
 import {
@@ -32,8 +35,18 @@ import {
 export const SERVER_NAME = 'sf-mcp';
 
 export interface ServerDeps {
-  /** The one seam to Salesforce. Tests substitute this and nothing else. */
+  /** The read seam to Salesforce. Tests substitute this and nothing else. */
   orgProvider: OrgProvider;
+  /**
+   * The write seam, kept separate from `orgProvider` so that a Tier 0 tool —
+   * whose context is typed `ToolContext` — cannot reach it (§8.1).
+   *
+   * Optional, and defaults to a provider that refuses. A server started without
+   * `--allow-write` registers no Tier 1 tool, so the default is only ever
+   * reached if registration and configuration have disagreed, which is a wiring
+   * bug and says so rather than opening a connection.
+   */
+  writeProvider?: WriteOrgProvider;
   telemetry?: Telemetry;
   /** Overridable so tests can register fixture tools. Defaults to the v1 catalog. */
   catalog?: readonly ToolDefinition[];
@@ -44,6 +57,8 @@ export interface ServerDeps {
   identity?: TelemetryIdentity;
   /** Injected so cursor issue and expiry are deterministic under test. */
   now?: () => number;
+  /** Injected so a backoff curve runs in microseconds under test. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 export interface BuiltServer {
@@ -57,6 +72,26 @@ export interface BuiltServer {
   processNonce: string;
 }
 
+/**
+ * The write provider a server gets when nobody supplied one.
+ *
+ * Refusing rather than throwing at construction: `buildServer` has no side
+ * effects and must stay constructible for a read-only server, which is the
+ * common case and never touches this.
+ */
+function unwiredWriteProvider(): WriteOrgProvider {
+  return {
+    getWriteConnection: () =>
+      Promise.reject(
+        new SfMcpError(
+          'WRITE_NOT_ALLOWED',
+          'This server was built without a write provider, so no side-effecting tool can reach an org. Tools above the read tier are not registered, so this should be unreachable.',
+          'Report this: it means the tool catalog and the server configuration disagree. Restarting without --allow-write is a safe workaround.',
+        ),
+      ),
+  };
+}
+
 export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer {
   const version = deps.version ?? '0.1.0';
   const now = deps.now ?? Date.now;
@@ -64,8 +99,9 @@ export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer
   // One context, built here and shared by every tool and resource. Nothing about
   // an org, a cache or a clock is ambient, which is what lets a test construct a
   // whole server with a fake provider and a frozen clock.
-  const ctx: ToolContext = {
+  const ctx: WriteToolContext = {
     orgProvider: deps.orgProvider,
+    writeProvider: deps.writeProvider ?? unwiredWriteProvider(),
     config,
     telemetry: deps.telemetry ?? new NoopTelemetry(),
     identity: deps.identity ?? {
@@ -76,6 +112,7 @@ export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer
     },
     caches: createToolCaches(now),
     now,
+    sleep: deps.sleep ?? realSleep,
   };
 
   const catalog = deps.catalog ?? buildToolCatalog(ctx);

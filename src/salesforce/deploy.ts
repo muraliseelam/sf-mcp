@@ -51,6 +51,14 @@ export interface DeploySummary {
   errorMessage?: string;
   /** Successes are a number on purpose; see the module comment. */
   componentSuccessCount: number;
+  /**
+   * True when this deployment was a validation and persisted nothing.
+   *
+   * Reported whenever the org says so, because a deploy id alone does not tell
+   * a reader whether the org changed — and "did this actually deploy" is the
+   * first question anyone asks about one.
+   */
+  checkOnly?: boolean;
 }
 
 export function toDeploySummary(result: DeployStatusResult, requestedId: string): DeploySummary {
@@ -67,6 +75,7 @@ export function toDeploySummary(result: DeployStatusResult, requestedId: string)
     testErrors: numberOr(result.numberTestErrors, 0),
     componentSuccessCount: countOf(result.details?.componentSuccesses),
   };
+  if (typeof result.checkOnly === 'boolean') summary.checkOnly = result.checkOnly;
   if (typeof result.createdDate === 'string') summary.createdDate = result.createdDate;
   if (typeof result.completedDate === 'string') summary.completedDate = result.completedDate;
   if (typeof result.errorMessage === 'string' && result.errorMessage.length > 0) {

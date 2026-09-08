@@ -8,6 +8,7 @@
  * are exercised on every run rather than reasoned about once.
  */
 
+import { testFailureQuery, testRunResultQuery } from '../../src/salesforce/apexTests.js';
 import type {
   DeployStatusResult,
   DescribeSObjectResult,
@@ -179,6 +180,140 @@ export function failedDeploy(deployId = '0Af000000000001AAA'): DeployStatusResul
       },
     },
   };
+}
+
+/**
+ * A **validation** that failed at scale: 4,000 successes and 300 errors.
+ *
+ * `failedDeploy` above has three errors, which fit. This one does not: the
+ * failure list alone is far larger than any budget, which is what forces
+ * `deploy_validate` to truncate and to say where the rest can be read. The
+ * `checkOnly` flag is on the fixture because a validation result is what the org
+ * actually returns for this tool.
+ */
+export function hugeValidationFailure(
+  deployId = '0Af000000000002AAA',
+  failureCount = 300,
+): DeployStatusResult {
+  return {
+    id: deployId,
+    status: 'Failed',
+    done: true,
+    success: false,
+    checkOnly: true,
+    numberComponentsTotal: 4_300,
+    numberComponentsDeployed: 4_000,
+    numberComponentErrors: failureCount,
+    numberTestsTotal: 0,
+    numberTestsCompleted: 0,
+    numberTestErrors: 0,
+    createdDate: '2026-02-01T09:00:00.000Z',
+    completedDate: '2026-02-01T09:22:00.000Z',
+    details: {
+      componentSuccesses: Array.from({ length: 4_000 }, (_, index) => ({
+        componentType: 'ApexClass',
+        fullName: `Validated_${index}`,
+        fileName: `classes/Validated_${index}.cls`,
+      })),
+      componentFailures: Array.from({ length: failureCount }, (_, index) => ({
+        componentType: 'ApexClass',
+        fullName: `Broken_${String(index).padStart(4, '0')}`,
+        fileName: `classes/Broken_${index}.cls`,
+        problem: `Variable does not exist: someIdentifierWithAReasonablyLongName_${index}`,
+        problemType: 'Error',
+        lineNumber: index + 1,
+        columnNumber: 9,
+      })),
+    },
+  };
+}
+
+/**
+ * A test run that failed at hostile scale.
+ *
+ * Every failing method carries a long stack trace, because dropping stack traces
+ * is the single decision that makes a failing run reportable at all — and a
+ * fixture without them would let that decision be quietly reverted.
+ *
+ * Returns the query responses keyed by the exact SOQL the tool issues, built
+ * with the tool's own query builders so the fixture cannot drift from them.
+ */
+export function apexTestRunFixture(options: {
+  testRunId?: string;
+  status?: string;
+  failureCount?: number;
+  methodsEnqueued?: number;
+  batchSize?: number;
+  /** Length of each failure message, to make the budget bite. */
+  messageBytes?: number;
+}): {
+  testRunId: string;
+  responses: Record<string, QueryResult<unknown>>;
+  expectedMethods: readonly string[];
+} {
+  const testRunId = options.testRunId ?? '707000000000001AAA';
+  const failureCount = options.failureCount ?? 0;
+  const methodsEnqueued = options.methodsEnqueued ?? Math.max(failureCount, 1);
+  const batchSize = options.batchSize ?? 2_000;
+  const messageBytes = options.messageBytes ?? 80;
+  const status = options.status ?? (failureCount > 0 ? 'Failed' : 'Completed');
+
+  const responses: Record<string, QueryResult<unknown>> = {
+    [testRunResultQuery(testRunId)]: {
+      done: true,
+      totalSize: 1,
+      records: [
+        {
+          AsyncApexJobId: testRunId,
+          Status: status,
+          ClassesEnqueued: Math.ceil(methodsEnqueued / 10),
+          ClassesCompleted: Math.ceil(methodsEnqueued / 10),
+          MethodsEnqueued: methodsEnqueued,
+          MethodsCompleted: methodsEnqueued,
+          MethodsFailed: failureCount,
+          StartTime: '2026-02-01T09:00:00.000Z',
+          EndTime: '2026-02-01T09:04:00.000Z',
+          TestTime: 240_000,
+        },
+      ],
+    },
+  };
+
+  const expectedMethods: string[] = [];
+  const failureSoql = testFailureQuery(testRunId);
+
+  for (let start = 0; start < failureCount; start += batchSize) {
+    const end = Math.min(start + batchSize, failureCount);
+    const records = [];
+    for (let index = start; index < end; index += 1) {
+      const methodName = `testCase_${String(index).padStart(5, '0')}`;
+      expectedMethods.push(methodName);
+      records.push({
+        attributes: { type: 'ApexTestResult', url: `/tooling/ApexTestResult/${index}` },
+        ApexClass: { Name: `Suite_${Math.floor(index / 25)}` },
+        MethodName: methodName,
+        Outcome: 'Fail',
+        Message: `System.AssertException: Assertion Failed. ${'d'.repeat(messageBytes)}`,
+        // Never returned by the tool. Present so a test can prove it is dropped.
+        StackTrace: `Class.Suite.${methodName}: line 19, column 1\n${'STACKFRAME '.repeat(120)}`,
+      });
+    }
+
+    const key = start === 0 ? failureSoql : locatorFor(start);
+    const done = end >= failureCount;
+    responses[key] = {
+      done,
+      totalSize: failureCount,
+      records,
+      ...(done ? {} : { nextRecordsUrl: locatorFor(end) }),
+    };
+  }
+
+  if (failureCount === 0) {
+    responses[failureSoql] = { done: true, totalSize: 0, records: [] };
+  }
+
+  return { testRunId, responses, expectedMethods };
 }
 
 /** A small, well-formed Flow with a decision and a loop. */

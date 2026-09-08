@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { issueCursor, type CursorKind, type CursorStateByKind } from '../context/cursor.js';
 import type { TruncationNote, TruncationReason } from '../types.js';
-import { MAX_HINT_CHARS } from './runtime.js';
+import { MAX_HINT_CHARS, MAX_NEXT_STEP_CHARS } from './runtime.js';
 
 export const targetOrgSchema = z
   .string()
@@ -54,6 +54,18 @@ export function truncationNote(input: {
         ? `${input.hint.slice(0, MAX_HINT_CHARS - 1)}\u2026`
         : input.hint,
   };
+}
+
+/**
+ * Clamps a narrative `data` field to {@link MAX_NEXT_STEP_CHARS}.
+ *
+ * Same contract as the hint clamp above, and for a stronger reason: tools
+ * reserve budget for their non-page `data` against this number, so a longer
+ * string would make that reserve an under-estimate — and an under-estimate is
+ * how a paged walk loses rows (see `createWriter`).
+ */
+export function clampNextStep(text: string): string {
+  return text.length > MAX_NEXT_STEP_CHARS ? `${text.slice(0, MAX_NEXT_STEP_CHARS - 1)}…` : text;
 }
 
 /**

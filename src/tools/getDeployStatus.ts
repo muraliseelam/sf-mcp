@@ -11,6 +11,7 @@
 
 import { z } from 'zod';
 
+import { estimateTokens } from '../context/budget.js';
 import { parseCursor, type MetadataCursorState } from '../context/cursor.js';
 import { SfMcpError } from '../errors.js';
 import { SafetyTier } from '../safety/tiers.js';
@@ -80,7 +81,16 @@ export function getDeployStatusTool(ctx: ToolContext): ToolDefinition {
       const start = readCursor(args, org.orgId18, ctx.now());
       const remaining = failures.slice(start);
 
-      const writer = createWriter<DeployFailure>(ctx, org.summary);
+      // The summary fields sit in `data` alongside the failure page, so they
+      // are reserved for here. Without that the runtime's fit-proof would shed
+      // trailing failures *after* this tool computed the cursor from the longer
+      // page, and the shed failures would be skipped on the next page rather
+      // than returned. Same bug the Tier 1 tools reserve against.
+      const writer = createWriter<DeployFailure>(
+        ctx,
+        org.summary,
+        estimateTokens({ ...summary, failures: [], failureCount: Number.MAX_SAFE_INTEGER }),
+      );
       const emitted: DeployFailure[] = [];
       for (const failure of remaining) {
         if (!writer.tryPush(failure)) break;

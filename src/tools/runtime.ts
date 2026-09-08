@@ -18,13 +18,19 @@
 import { z, type ZodRawShape, type ZodTypeAny } from 'zod';
 
 import type { ServerConfig } from '../config.js';
-import { BudgetedWriter, estimateTokens, utf8Bytes } from '../context/budget.js';
+import {
+  BudgetedWriter,
+  estimateTokens,
+  estimateTokensOfJson,
+  utf8Bytes,
+} from '../context/budget.js';
 import { SfMcpError, isSfMcpError } from '../errors.js';
 import type { SafetyTier } from '../safety/tiers.js';
 import type { OrgConnection, OrgLimit, OrgProvider } from '../salesforce/orgProvider.js';
-import type { ToolDefinition, ToolResult } from '../server/registry.js';
+import { INERT_INVOCATION, type ToolDefinition, type ToolInvocation } from '../server/registry.js';
+import type { ToolResult } from '../server/registry.js';
 import type { Telemetry } from '../telemetry/telemetry.js';
-import type { Envelope, EnvelopeMeta, OrgSummary, TruncationNote } from '../types.js';
+import type { Envelope, EnvelopeMeta, OrgIdentity, OrgSummary, TruncationNote } from '../types.js';
 import { TtlCache } from '../util/ttlCache.js';
 
 /**
@@ -44,6 +50,16 @@ export const MAX_HINT_CHARS = 480;
  * generous direction only costs a few rows.
  */
 export const CURSOR_RESERVE_BYTES = 768;
+
+/**
+ * Longest narrative string a tool may put inside `data` — a `nextStep`, a
+ * one-line summary.
+ *
+ * Same role as {@link MAX_HINT_CHARS}: tools that reserve room for their
+ * non-page fields reserve against this number, so it has to be an upper bound
+ * rather than a style guide. `clampNextStep` in `common.ts` enforces it.
+ */
+export const MAX_NEXT_STEP_CHARS = 400;
 
 /** Static telemetry fields, resolved once at startup and never per call. */
 export interface TelemetryIdentity {
@@ -90,6 +106,14 @@ export interface ToolContext {
   caches: ToolCaches;
   /** Injected so cursor issue/expiry is deterministic under test. */
   now: () => number;
+  /**
+   * Injected alongside `now` so a backoff curve is deterministic under test.
+   *
+   * Nothing in this server calls `setTimeout` outside `polling.ts`'s
+   * `realSleep`, which means a test can walk a two-minute poll in microseconds
+   * and assert the exact delay sequence rather than trusting one.
+   */
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /** One resolved org, as a tool body sees it. */
@@ -97,6 +121,13 @@ export interface OrgSession {
   connection: OrgConnection;
   summary: OrgSummary;
   orgId18: string;
+  /**
+   * The full identity, for the gates that need more than the summary carries.
+   *
+   * Read-only data, so a Tier 0 body seeing it grants nothing: knowing an org is
+   * production is exactly what a read tool should be able to say out loud.
+   */
+  identity: OrgIdentity;
 }
 
 /** What a tool body returns. The runtime turns this into the wire format. */
@@ -148,6 +179,12 @@ export interface ToolBodyInput<A> {
   args: A;
   org: OrgSession;
   ctx: ToolContext;
+  /**
+   * The request this call is serving: a cancellation signal and a bounded
+   * progress channel. Every Tier 0 tool ignores it — they answer in one call —
+   * and the long-running Tier 1 tools use both.
+   */
+  invocation: ToolInvocation;
 }
 
 export interface ToolSpec<S extends ZodRawShape> {
@@ -183,6 +220,7 @@ export async function resolveSession(
   return {
     connection: resolved.connection,
     orgId18: resolved.identity.orgId18,
+    identity: resolved.identity,
     summary: {
       alias: resolved.alias,
       username: resolved.connection.username,
@@ -224,11 +262,26 @@ export function metaReserveTokens(org: OrgSummary): number {
 /**
  * A writer sized for one tool call: the response budget, minus the reserve.
  *
+ * `extraReserveTokens` is for everything a tool puts in `data` **besides** the
+ * page — a status summary, a `nextStep`. {@link metaReserveTokens} covers `meta`
+ * and an *empty* `data` object, so without this those fields sit on top of a
+ * writer that already believes it filled the budget. The runtime's fit-proof
+ * then sheds trailing items, and for a cursor-paged tool that is not a cosmetic
+ * loss: the cursor was computed from the longer page, so the shed rows are
+ * skipped on the next page and vanish from the walk entirely.
+ *
+ * Found by the `run_apex_tests` round-trip test, which walked a 400-failure list
+ * and got 384 back.
+ *
  * @throws SfMcpError when the reserve leaves no room at all, which means the
  *         configured budget is too small to hold even an empty answer.
  */
-export function createWriter<T>(ctx: ToolContext, org: OrgSummary): BudgetedWriter<T> {
-  const reserve = metaReserveTokens(org);
+export function createWriter<T>(
+  ctx: ToolContext,
+  org: OrgSummary,
+  extraReserveTokens = 0,
+): BudgetedWriter<T> {
+  const reserve = metaReserveTokens(org) + Math.max(0, extraReserveTokens);
   if (reserve >= ctx.config.maxResponseTokens) {
     throw new SfMcpError(
       'RESULT_TOO_LARGE',
@@ -270,11 +323,15 @@ export function finalizeEnvelope<T>(input: {
   let items = [...input.items];
   let truncation = input.truncation;
   const droppable = input.droppable ?? true;
+  /** Items the fit-proof itself shed, as opposed to those the body withheld. */
+  let dropped = 0;
 
   for (;;) {
     const envelope = compose(items);
     const text = JSON.stringify(envelope);
-    if (estimateTokens(text) <= input.maxTokens) {
+    // Measured on the serialized bytes, which is what reaches the model — and
+    // is the same scale `BudgetedWriter` counts in. See `estimateTokensOfJson`.
+    if (estimateTokensOfJson(text) <= input.maxTokens) {
       return { envelope, text };
     }
     if (items.length === 0 || !droppable) {
@@ -287,10 +344,12 @@ export function finalizeEnvelope<T>(input: {
         'Narrow the request — fewer fields, fewer components, a WHERE clause — or restart the server with a larger --max-response-tokens.',
       );
     }
-    // Drop from the tail so the page stays a prefix of the result and the
-    // cursor that continues it stays correct.
+    // Drop from the tail so the page stays a prefix of the result. The cursor
+    // does *not* stay correct — it was computed for the longer page — which is
+    // why `widenTruncation` removes it.
     items = items.slice(0, items.length - 1);
-    truncation = widenTruncation(truncation, 1);
+    dropped += 1;
+    truncation = widenTruncation(input.truncation, dropped);
   }
 
   function compose(current: readonly T[]): Envelope<unknown> {
@@ -310,21 +369,27 @@ export function finalizeEnvelope<T>(input: {
  * A note that appears only because the fit check dropped something still has to
  * carry a `hint`: `meta.truncation` is what a model reads to decide whether the
  * answer is complete, and a note without a next step is a dead end.
+ *
+ * **The cursor is dropped, always.** A tool's cursor describes the page the tool
+ * built; once the fit-proof has shed the tail of that page, continuing from it
+ * would skip exactly the rows that were shed — silently, and with a `withheld`
+ * count that says everything is accounted for. A page that cannot be resumed
+ * correctly must say so rather than hand back a cursor that loses rows. Tools
+ * reserve room for their non-page `data` precisely so this never fires; if it
+ * does, "re-run the request" is the only honest instruction left.
  */
 function widenTruncation(note: TruncationNote | null, extra: number): TruncationNote {
+  const dropped = `The response budget was reached after this page was assembled, so ${extra} further item(s) were dropped and this page cannot be continued with a cursor. Re-run the request with a narrower filter, or raise --max-response-tokens.`;
+
   if (note === null) {
-    return {
-      returned: 0,
-      withheld: extra,
-      reason: 'token-budget',
-      cursor: null,
-      hint: 'The response budget was reached. Narrow the request, or raise --max-response-tokens.',
-    };
+    return { returned: 0, withheld: extra, reason: 'token-budget', cursor: null, hint: dropped };
   }
   return {
     ...note,
     returned: Math.max(0, note.returned - extra),
     withheld: note.withheld === 'unknown' ? 'unknown' : note.withheld + extra,
+    cursor: null,
+    hint: dropped,
   };
 }
 
@@ -368,7 +433,10 @@ export function defineTool<S extends ZodRawShape>(
     ...(spec.title === undefined ? {} : { title: spec.title }),
     description: spec.description,
     inputSchema: spec.schema,
-    handler: async (rawArgs: Record<string, unknown>): Promise<ToolResult> => {
+    handler: async (
+      rawArgs: Record<string, unknown>,
+      invocation: ToolInvocation = INERT_INVOCATION,
+    ): Promise<ToolResult> => {
       const startedAt = ctx.now();
       let orgId18: string | null = null;
       let truncated = false;
@@ -379,7 +447,7 @@ export function defineTool<S extends ZodRawShape>(
         const org = await resolveSession(ctx, requested);
         orgId18 = org.orgId18;
 
-        const outcome = await spec.body({ args, org, ctx });
+        const outcome = await spec.body({ args, org, ctx, invocation });
         truncated = outcome.truncation !== null;
 
         const limits = readCachedLimits(ctx, org.summary.alias);

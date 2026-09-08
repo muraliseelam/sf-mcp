@@ -18,8 +18,10 @@ import { ComponentSet } from '@salesforce/source-deploy-retrieve';
 
 import { upstreamError } from '../errors.js';
 import type { OrgIdentity } from '../types.js';
+import type { EnqueueApexTestsRequest } from './apexTests.js';
 import { resolveOrgIdentity, type OrganizationRow } from './orgIdentity.js';
 import type {
+  DeployStartResult,
   DeployStatusResult,
   DescribeSObjectResult,
   FileProperties,
@@ -27,11 +29,14 @@ import type {
   OrgConnection,
   OrgLimit,
   OrgProvider,
+  OrgWriteConnection,
   QueryResult,
   ResolvedConnection,
   RetrieveMetadataInput,
   RetrieveMetadataResult,
   RetrievedFile,
+  ValidateDeployInput,
+  WriteOrgProvider,
 } from './orgProvider.js';
 import { resolveOrg, type AuthorizedOrg } from './orgResolution.js';
 
@@ -45,13 +50,22 @@ export interface SalesforceOrgProviderOptions {
  */
 export function createSalesforceOrgProvider(
   options: SalesforceOrgProviderOptions = {},
-): OrgProvider {
+): OrgProvider & WriteOrgProvider {
   /**
    * Per-instance, never module scope. A second server in the same process gets
    * its own connections, and nothing survives the provider being discarded.
    */
   const connections = new Map<string, Promise<ResolvedConnection>>();
   const identities = new Map<string, OrgIdentity>();
+  /**
+   * The underlying jsforce connections, keyed by username.
+   *
+   * Kept beside the read connections rather than on them: a `ResolvedConnection`
+   * exposes only the narrowed `OrgConnection`, and it must stay that way, so the
+   * unnarrowed handle a write needs lives here instead.
+   */
+  const rawConnections = new Map<string, Connection>();
+  const writeConnections = new Map<string, OrgWriteConnection>();
 
   async function listAuthorizations(): Promise<readonly AuthorizedOrg[]> {
     try {
@@ -106,6 +120,7 @@ export function createSalesforceOrgProvider(
       );
     }
 
+    rawConnections.set(username, connection);
     const wrapped = wrapConnection(connection, username);
     const identity = await resolveIdentityOnce(resolved.username, wrapped);
 
@@ -131,26 +146,111 @@ export function createSalesforceOrgProvider(
     return identity;
   }
 
-  return {
-    listAuthorizations,
-    getDefaultTarget,
-    getConnection(alias: string | undefined): Promise<ResolvedConnection> {
-      // Keyed by the requested alias rather than the resolved username, because
-      // resolution itself is what we are memoising; two aliases for one org
-      // simply share the underlying jsforce connection via @salesforce/core.
-      const key = alias ?? '<default>';
-      const existing = connections.get(key);
-      if (existing !== undefined) return existing;
+  /**
+   * The write surface, built from the same jsforce connection.
+   *
+   * It is a *separate object* rather than extra members on the wrapped
+   * connection: `OrgConnection` is what every tool body holds, and adding a
+   * deploy member to it would put a side effect within reach of all nine Tier 0
+   * tools. See the comment on `OrgWriteConnection`.
+   */
+  function wrapWriteConnection(connection: Connection): OrgWriteConnection {
+    return {
+      async validateDeploy(input: ValidateDeployInput): Promise<DeployStartResult> {
+        const set = ComponentSet.fromSource({
+          fsPaths: [input.sourcePath],
+          ...(input.include.length === 0
+            ? {}
+            : {
+                include: new ComponentSet(
+                  input.include.map((component) => ({
+                    type: component.type,
+                    fullName: component.fullName,
+                  })),
+                ),
+              }),
+        });
 
-      const pending = connect(alias).catch((cause: unknown) => {
-        // Never cache a failure: the user may authenticate and retry.
-        connections.delete(key);
-        throw cause;
-      });
-      connections.set(key, pending);
-      return pending;
-    },
-  };
+        // `input.options` is a `ValidationDeployOptions`, whose `checkOnly` is
+        // the literal type `true`. Nothing here widens it, and there is no
+        // sibling method that deploys — so this call cannot become a deploy.
+        const deploy = await set.deploy({
+          usernameOrConnection: connection,
+          apiOptions: { ...input.options, runTests: [...input.options.runTests] },
+        });
+
+        const deployId = deploy.id;
+        if (typeof deployId !== 'string' || deployId.length === 0) {
+          throw upstreamError(
+            `Starting a validation of "${input.sourcePath}"`,
+            new Error('the Metadata API returned no deployment id'),
+            'Retry once. If it repeats, run `sf project deploy validate` against the same path to see the raw error.',
+          );
+        }
+        return { deployId, componentCount: set.size };
+      },
+
+      async enqueueApexTests(request: EnqueueApexTestsRequest): Promise<{ testRunId: string }> {
+        const testRunId = await connection.tooling.runTestsAsynchronous(request);
+        if (typeof testRunId !== 'string' || testRunId.length === 0) {
+          throw upstreamError(
+            'Enqueuing an Apex test run',
+            new Error('the Tooling API returned no test run id'),
+            'Check the named classes exist with list_apex_classes, then retry.',
+          );
+        }
+        return { testRunId };
+      },
+    };
+  }
+
+  function getConnection(alias: string | undefined): Promise<ResolvedConnection> {
+    // Keyed by the requested alias rather than the resolved username, because
+    // resolution itself is what we are memoising; two aliases for one org
+    // simply share the underlying jsforce connection via @salesforce/core.
+    const key = alias ?? '<default>';
+    const existing = connections.get(key);
+    if (existing !== undefined) return existing;
+
+    const pending = connect(alias).catch((cause: unknown) => {
+      // Never cache a failure: the user may authenticate and retry.
+      connections.delete(key);
+      throw cause;
+    });
+    connections.set(key, pending);
+    return pending;
+  }
+
+  /**
+   * Opens the write surface for an org.
+   *
+   * Routed through the same memoised resolution the read path uses, so a
+   * validation and the `get_deploy_status` that reports on it are the same
+   * session against the same org — and so the production check that already ran
+   * against the read connection describes the org being written to.
+   */
+  async function getWriteConnection(alias: string | undefined): Promise<OrgWriteConnection> {
+    const resolved = await getConnection(alias);
+    const username = resolved.connection.username;
+
+    const cached = writeConnections.get(username);
+    if (cached !== undefined) return cached;
+
+    const raw = rawConnections.get(username);
+    if (raw === undefined) {
+      throw upstreamError(
+        `Opening a write connection to "${resolved.alias}"`,
+        new Error('no underlying connection was recorded for this org'),
+        `Run \`sf org login web --alias ${resolved.alias}\` and retry.`,
+      );
+    }
+
+    const write = wrapWriteConnection(raw);
+    writeConnections.set(username, write);
+    return write;
+  }
+
+  return { listAuthorizations, getDefaultTarget, getConnection, getWriteConnection };
 }
 
 /** Aliases resolve through the state aggregator; a username passes through. */
