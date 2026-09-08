@@ -17,6 +17,7 @@ import { SafetyTier } from '../../src/safety/tiers.js';
 import { buildServer } from '../../src/server/createServer.js';
 import type { ToolDefinition } from '../../src/server/registry.js';
 import { fakeOrgProvider } from '../fixtures/fakeOrgProvider.js';
+import { V1_TOOL_NAMES } from '../../src/tools/index.js';
 
 const READ_TOOL: ToolDefinition = {
   name: 'soql_query',
@@ -174,9 +175,68 @@ describe('buildServer', () => {
     expect(first.processNonce).not.toBe(second.processNonce);
   });
 
-  it('registers nothing for the empty v1 catalog', () => {
+  it('registers all nine Tier 0 tools from the real v1 catalog', () => {
     const built = buildServer({ orgProvider: fakeOrgProvider() }, config());
 
-    expect(built.registration.registered).toEqual([]);
+    expect(built.registration.registered).toEqual([...V1_TOOL_NAMES]);
+    expect(built.registration.withheld).toEqual([]);
+  });
+
+  it('registers the three v1 resources', () => {
+    const built = buildServer({ orgProvider: fakeOrgProvider() }, config());
+
+    expect(built.resources).toEqual(['org-limits', 'org-deploy-history', 'org-coverage']);
+  });
+
+  it('opens no connection while building the real catalog', () => {
+    // Nine tools, three resources, and not a single call to the org. Startup
+    // must not block on the network or fail when nothing is authenticated yet.
+    const provider = fakeOrgProvider();
+    buildServer({ orgProvider: provider }, config());
+
+    expect(provider.calls.getConnection).toBe(0);
+    expect(provider.calls.listAuthorizations).toBe(0);
+  });
+});
+
+describe('the real v1 catalog over a handshake', () => {
+  it('lists nine tools, each with a description and an input schema', async () => {
+    const built = buildServer(
+      { orgProvider: fakeOrgProvider(), processNonce: 'test-nonce', version: '0.1.0' },
+      config(),
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    await Promise.all([built.server.connect(serverTransport), client.connect(clientTransport)]);
+
+    const { tools } = await client.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual([...V1_TOOL_NAMES].sort());
+    for (const tool of tools) {
+      expect(tool.description ?? '').not.toBe('');
+      expect(tool.inputSchema).toBeDefined();
+    }
+
+    await client.close();
+  });
+
+  it('exposes the three resources to a client', async () => {
+    const built = buildServer(
+      { orgProvider: fakeOrgProvider(), processNonce: 'test-nonce', version: '0.1.0' },
+      config(),
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    await Promise.all([built.server.connect(serverTransport), client.connect(clientTransport)]);
+
+    const { resources } = await client.listResources();
+
+    expect(resources.map((resource) => resource.uri).sort()).toEqual([
+      'org://coverage',
+      'org://deploy-history',
+      'org://limits',
+    ]);
+
+    await client.close();
   });
 });

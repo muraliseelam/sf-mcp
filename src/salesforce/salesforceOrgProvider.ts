@@ -11,12 +11,28 @@
  * without a network. This file only fetches their inputs and builds a connection.
  */
 
+import { readFile, stat } from 'node:fs/promises';
+
 import { AuthInfo, ConfigAggregator, Connection, StateAggregator } from '@salesforce/core';
+import { ComponentSet } from '@salesforce/source-deploy-retrieve';
 
 import { upstreamError } from '../errors.js';
 import type { OrgIdentity } from '../types.js';
 import { resolveOrgIdentity, type OrganizationRow } from './orgIdentity.js';
-import type { OrgConnection, OrgProvider, QueryResult, ResolvedConnection } from './orgProvider.js';
+import type {
+  DeployStatusResult,
+  DescribeSObjectResult,
+  FileProperties,
+  ListMetadataQuery,
+  OrgConnection,
+  OrgLimit,
+  OrgProvider,
+  QueryResult,
+  ResolvedConnection,
+  RetrieveMetadataInput,
+  RetrieveMetadataResult,
+  RetrievedFile,
+} from './orgProvider.js';
 import { resolveOrg, type AuthorizedOrg } from './orgResolution.js';
 
 export interface SalesforceOrgProviderOptions {
@@ -175,7 +191,97 @@ function wrapConnection(connection: Connection, username: string): OrgConnection
     async toolingQuery<T>(soql: string): Promise<QueryResult<T>> {
       return toQueryResult<T>(await connection.tooling.query(soql));
     },
+
+    async describeSObject(objectName: string): Promise<DescribeSObjectResult> {
+      return (await connection.describe(objectName)) as unknown as DescribeSObjectResult;
+    },
+
+    async listMetadata(queries: readonly ListMetadataQuery[]): Promise<readonly FileProperties[]> {
+      // jsforce takes the batch as a rest parameter; the caller has already
+      // capped it at the Metadata API's limit of three per call.
+      const result = await connection.metadata.list([...queries]);
+      return (Array.isArray(result) ? result : [result]) as unknown as readonly FileProperties[];
+    },
+
+    async retrieveMetadata(input: RetrieveMetadataInput): Promise<RetrieveMetadataResult> {
+      const set = new ComponentSet(
+        input.components.map((component) => ({
+          type: component.type,
+          fullName: component.fullName,
+        })),
+      );
+      const retrieve = await set.retrieve({
+        usernameOrConnection: connection,
+        output: input.targetDir,
+        merge: false,
+      });
+      const result = await retrieve.pollStatus();
+
+      const files: RetrievedFile[] = [];
+      const found = new Set<string>();
+      for (const component of result.components) {
+        for (const path of componentPaths(component)) {
+          files.push({
+            type: component.type.name,
+            fullName: component.fullName,
+            path,
+            bytes: await fileBytes(path),
+          });
+        }
+        found.add(`${component.type.name}:${component.fullName}`);
+      }
+
+      // Components the org did not return are reported rather than inferred from
+      // a short `files` array: "you asked for 25 and got 23" is only actionable
+      // if the two that are absent are named.
+      const missing = input.components
+        .filter((component) => !found.has(`${component.type}:${component.fullName}`))
+        .map((component) => ({
+          type: component.type,
+          fullName: component.fullName,
+          reason: 'The org did not return this component.',
+        }));
+
+      // `readFile` travels with the result so callers never touch `node:fs`
+      // themselves — which is what lets a fake provider replay a retrieve with
+      // no filesystem at all.
+      return { files, missing, readFile: (path) => readFile(path, 'utf8') };
+    },
+
+    async limits(): Promise<Readonly<Record<string, OrgLimit>>> {
+      return connection.limits();
+    },
+
+    async deployStatus(deployId: string): Promise<DeployStatusResult> {
+      // `true` asks for the component and test detail; without it the failures
+      // this server exists to surface are simply absent from the response.
+      return (await connection.metadata.checkDeployStatus(
+        deployId,
+        true,
+      )) as unknown as DeployStatusResult;
+    },
   };
+}
+
+/** Source and metadata-xml paths of one retrieved component, skipping absent ones. */
+function componentPaths(component: unknown): readonly string[] {
+  const { xml, content } = component as { xml?: unknown; content?: unknown };
+  return [xml, content].filter(
+    (path): path is string => typeof path === 'string' && path.length > 0,
+  );
+}
+
+async function fileBytes(path: string): Promise<number> {
+  try {
+    return (await stat(path)).size;
+  } catch (cause) {
+    // A component the retrieve reported but did not write is reported with a
+    // zero size rather than failing the whole call: the other components in the
+    // batch are still a useful answer. The cause is bound and deliberately not
+    // rethrown, because there is nothing the caller could do differently.
+    void cause;
+    return 0;
+  }
 }
 
 /**

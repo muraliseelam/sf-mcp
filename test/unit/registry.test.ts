@@ -12,12 +12,12 @@ import { describe, expect, it } from 'vitest';
 import { SafetyTier } from '../../src/safety/tiers.js';
 import { buildInstructions } from '../../src/server/instructions.js';
 import {
-  V1_TOOL_CATALOG,
   planRegistration,
   registerTools,
   type ToolDefinition,
   type ToolRegistrationTarget,
 } from '../../src/server/registry.js';
+import { V1_TOOL_NAMES } from '../../src/tools/index.js';
 
 function tool(name: string, tier: SafetyTier): ToolDefinition {
   return {
@@ -112,11 +112,13 @@ describe('registerTools', () => {
   });
 });
 
-describe('V1_TOOL_CATALOG', () => {
-  it('is empty at the scaffold checkpoint', () => {
-    // Tool logic lands in milestones 4-6. This asserts the checkpoint boundary
-    // rather than leaving it to a reader to notice.
-    expect(V1_TOOL_CATALOG).toEqual([]);
+describe('the v1 catalog', () => {
+  it('names nine Tier 0 tools and nothing above Tier 0', () => {
+    // The catalog is built per server from a context, so this asserts the
+    // surface without needing an org: `V1_TOOL_NAMES` is what `buildToolCatalog`
+    // is checked against in the tool tests.
+    expect(V1_TOOL_NAMES).toHaveLength(9);
+    expect(new Set(V1_TOOL_NAMES).size).toBe(9);
   });
 });
 

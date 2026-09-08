@@ -15,7 +15,6 @@ export {
 export {
   planRegistration,
   registerTools,
-  V1_TOOL_CATALOG,
   type RegistrationOutcome,
   type RegistrationPlan,
   type ToolDefinition,
@@ -24,6 +23,34 @@ export {
   type ToolResult,
 } from './server/registry.js';
 export { buildInstructions, type InstructionsInput } from './server/instructions.js';
+export {
+  buildResources,
+  registerResources,
+  DEPLOY_HISTORY_LIMIT,
+  RESOURCE_BUDGET_SHARE,
+  type ResourceDefinition,
+} from './server/resources.js';
+
+export { buildToolCatalog, V1_TOOL_NAMES } from './tools/index.js';
+export {
+  createToolCaches,
+  defineTool,
+  finalizeEnvelope,
+  metaReserveTokens,
+  resolveSession,
+  toSfMcpError,
+  CURSOR_RESERVE_BYTES,
+  MAX_HINT_CHARS,
+  LIMITS_TTL_MS,
+  METADATA_LISTING_TTL_MS,
+  RESOURCE_TTL_MS,
+  type OrgSession,
+  type TelemetryIdentity,
+  type ToolCaches,
+  type ToolContext,
+  type ToolOutcome,
+  type ToolSpec,
+} from './tools/runtime.js';
 
 export {
   parseConfig,
@@ -113,12 +140,72 @@ export {
   type OrganizationRow,
 } from './salesforce/orgIdentity.js';
 export type {
+  DeployStatusResult,
+  DescribeFieldResult,
+  DescribeSObjectResult,
+  FileProperties,
+  ListMetadataQuery,
+  MetadataComponentRef,
   OrgConnection,
+  OrgLimit,
   OrgProvider,
   QueryResult,
   ResolvedConnection,
+  RetrieveMetadataInput,
+  RetrieveMetadataResult,
+  RetrievedFile,
 } from './salesforce/orgProvider.js';
 export { createSalesforceOrgProvider } from './salesforce/salesforceOrgProvider.js';
+export {
+  runPagedQuery,
+  stripAttributes,
+  type PagedQueryInput,
+  type PagedQueryResult,
+} from './salesforce/query.js';
+export {
+  countFieldsByType,
+  matchesFieldFilter,
+  normalizeFields,
+  rankFields,
+  summarizeObject,
+  FIELD_RANKS,
+} from './salesforce/describe.js';
+export {
+  diffPresence,
+  filterComponents,
+  toComponentSummaries,
+  LIST_METADATA_BATCH_SIZE,
+  type ComponentDifference,
+  type ComponentSummary,
+} from './salesforce/metadata.js';
+export {
+  filterLimits,
+  nearlyExhausted,
+  toLimitSummaries,
+  DAILY_API_REQUESTS,
+  LIMIT_WARNING_THRESHOLD,
+  type LimitSummary,
+} from './salesforce/limits.js';
+export {
+  collectFailures,
+  toDeploySummary,
+  type ComponentFailure,
+  type DeployFailure,
+  type DeploySummary,
+  type TestFailure,
+} from './salesforce/deploy.js';
+export {
+  buildApexClassQuery,
+  filterApexClasses,
+  isIsoTimestamp,
+  toApexClassSummary,
+  toCoverageEntries,
+  type ApexClassSummary,
+  type CoverageEntry,
+} from './salesforce/apex.js';
+
+export { isInside, resolveInsideProject } from './util/paths.js';
+export { TtlCache, type TtlCacheOptions } from './util/ttlCache.js';
 
 export {
   createTelemetry,

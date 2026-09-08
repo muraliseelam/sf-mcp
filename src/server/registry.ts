@@ -139,11 +139,11 @@ function assertUniqueNames(catalog: readonly ToolDefinition[]): void {
 }
 
 /**
- * The v1 catalog.
+ * The catalog is built per server from a `ToolContext` — see `tools/index.ts`.
  *
- * Empty at this milestone: the scaffold checkpoint stops before tool logic
- * (§15 milestones 4–6). `registerTools` is exercised by unit tests against
- * fixture catalogs so the tier filtering is proven before there is anything to
- * filter.
+ * It is not a module-level constant because every tool closes over an org
+ * provider, caches and a clock, and a constant would have to reach for those
+ * from module scope. `registerTools` above stays pure over whatever catalog it
+ * is handed, which is what lets tier filtering be tested against fixture
+ * catalogs rather than against nine real tools.
  */
-export const V1_TOOL_CATALOG: readonly ToolDefinition[] = [];

@@ -18,12 +18,28 @@ export const CURSOR_VERSION = 1;
 /** Cursors older than this are refused; the underlying page is likely gone. */
 export const CURSOR_MAX_AGE_MS = 15 * 60 * 1000;
 
-export const CURSOR_KINDS = ['soql', 'metadata', 'fields', 'blob'] as const;
+export const CURSOR_KINDS = ['soql', 'metadata', 'fields', 'blob', 'steps'] as const;
 export type CursorKind = (typeof CURSOR_KINDS)[number];
 
-/** SOQL paging state: the REST `nextRecordsUrl` and what we already returned. */
+/**
+ * SOQL paging state.
+ *
+ * `skipInBatch` exists because the token budget and the org's batch boundary do
+ * not line up. A REST query returns up to 2,000 rows in one batch and gives us a
+ * `nextRecordsUrl` for the batch *after* it — so if the budget stops us 120 rows
+ * into a 2,000-row batch, resuming from `nextRecordsUrl` would silently skip
+ * 1,880 rows. We therefore record the locator that *produced* the batch we
+ * stopped inside (or `null`, meaning "re-run the original query", for the first
+ * batch, which has no locator) plus how far into it we got.
+ *
+ * Re-fetching that batch costs one API call on resume. That is the price of
+ * stateless cursors (§7.2), and it is cheaper than being wrong.
+ */
 export interface SoqlCursorState {
-  nextRecordsUrl: string;
+  /** Locator that produced the batch we stopped inside; `null` = re-run the query. */
+  nextRecordsUrl: string | null;
+  /** Rows already returned from that batch, to be skipped on resume. */
+  skipInBatch: number;
   returnedSoFar: number;
   totalSize: number;
 }
@@ -46,11 +62,17 @@ export interface BlobCursorState {
   componentKey: string;
 }
 
+/** Position in a Flow's numbered step list. */
+export interface StepsCursorState {
+  stepIndex: number;
+}
+
 export interface CursorStateByKind {
   soql: SoqlCursorState;
   metadata: MetadataCursorState;
   fields: FieldsCursorState;
   blob: BlobCursorState;
+  steps: StepsCursorState;
 }
 
 interface CursorPayload {

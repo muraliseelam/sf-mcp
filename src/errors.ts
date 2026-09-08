@@ -20,6 +20,42 @@ export const SF_MCP_ERROR_CODES = [
   'CURSOR_ORG_MISMATCH',
   'API_LIMIT_EXHAUSTED',
   'METADATA_UNPARSEABLE',
+  /**
+   * The request was refused because truncating it would produce a *misleading*
+   * answer rather than an incomplete one — DESIGN.md §11 row 20. A truncated
+   * row list reads as "here are 120 of 50,000" and is fine; a truncated diff
+   * reads as "these are the differences" and is a correctness failure.
+   *
+   * Not in the §4.1 enum as written: the failure table demands this behaviour
+   * but the catalogue had no code for it. See the milestone 4 notes.
+   */
+  'RESULT_TOO_LARGE',
+  /**
+   * A `sourcePath`-style argument resolved outside `--project-dir` (Q5). Kept
+   * distinct from `UPSTREAM_ERROR` because the fix is a different path, not a
+   * retry.
+   */
+  'PATH_OUTSIDE_PROJECT',
+  /**
+   * An argument was well-typed but not valid — a deploy id that is not a
+   * deploy id, a `modifiedSince` that is not ISO-8601, two mutually exclusive
+   * arguments both supplied.
+   *
+   * Not in the §4.1 enum: the design assumed the schema catches bad input, but
+   * a schema can only check shape. These checks exist so the caller gets a
+   * fixable message here instead of an opaque one from the org — which is the
+   * whole point of §11's "name both the failure and the fix".
+   */
+  'INVALID_ARGUMENT',
+  /**
+   * The org was reached and does not have the named thing — a deploy id, a
+   * Flow, an SObject.
+   *
+   * Distinct from `ORG_NOT_FOUND`, which is about the org itself: the
+   * remediation for one is "check targetOrg", for the other "check the name".
+   * §4.1 had only the former.
+   */
+  'NOT_FOUND',
   'UPSTREAM_ERROR',
 ] as const;
 
