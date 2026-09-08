@@ -18,9 +18,11 @@ import { createProcessNonce } from '../safety/writeGate.js';
 import type { OrgProvider } from '../salesforce/orgProvider.js';
 import type { Telemetry } from '../telemetry/telemetry.js';
 import { NoopTelemetry } from '../telemetry/telemetry.js';
+import { buildToolCatalog } from '../tools/index.js';
+import { createToolCaches, type TelemetryIdentity, type ToolContext } from '../tools/runtime.js';
 import { buildInstructions } from './instructions.js';
+import { registerResources } from './resources.js';
 import {
-  V1_TOOL_CATALOG,
   planRegistration,
   registerTools,
   type RegistrationOutcome,
@@ -38,20 +40,45 @@ export interface ServerDeps {
   /** Injected so the token hash is deterministic under test. */
   processNonce?: string;
   version?: string;
+  /** Session and client identity for telemetry events. */
+  identity?: TelemetryIdentity;
+  /** Injected so cursor issue and expiry are deterministic under test. */
+  now?: () => number;
 }
 
 export interface BuiltServer {
   server: McpServer;
   /** What was registered and what was withheld, for logging and for tests. */
   registration: RegistrationOutcome;
+  /** Resource names registered, for logging and for tests. */
+  resources: readonly string[];
   instructions: string;
   /** Random per process; tokens must not survive a restart (§8.5). */
   processNonce: string;
 }
 
 export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer {
-  const catalog = deps.catalog ?? V1_TOOL_CATALOG;
   const version = deps.version ?? '0.1.0';
+  const now = deps.now ?? Date.now;
+
+  // One context, built here and shared by every tool and resource. Nothing about
+  // an org, a cache or a clock is ambient, which is what lets a test construct a
+  // whole server with a fake provider and a frozen clock.
+  const ctx: ToolContext = {
+    orgProvider: deps.orgProvider,
+    config,
+    telemetry: deps.telemetry ?? new NoopTelemetry(),
+    identity: deps.identity ?? {
+      installId: 'unknown',
+      version,
+      nodeMajor: Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10),
+      platform: process.platform,
+    },
+    caches: createToolCaches(now),
+    now,
+  };
+
+  const catalog = deps.catalog ?? buildToolCatalog(ctx);
 
   // Plan first: `instructions` must name the withheld tools, and it is needed at
   // construction time — before any tool can be registered.
@@ -68,15 +95,12 @@ export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer
 
   const server = new McpServer({ name: SERVER_NAME, version }, { instructions });
   const registration = registerTools(server, plan);
-
-  // Held for the tool layer that lands in later milestones; referenced here so
-  // the dependency is explicit rather than reached for later from module scope.
-  void deps.orgProvider;
-  void (deps.telemetry ?? new NoopTelemetry());
+  const resources = registerResources(server, ctx);
 
   return {
     server,
     registration,
+    resources,
     instructions,
     processNonce: deps.processNonce ?? createProcessNonce(),
   };

@@ -62,8 +62,40 @@ describe('the code enum', () => {
         'SOQL_REJECTED',
         'UPSTREAM_ERROR',
         'WRITE_NOT_ALLOWED',
+        ...BEYOND_DESIGN_4_1,
       ].sort(),
     );
+  });
+
+  /**
+   * Four codes the read tools need that §4.1's enum does not list.
+   *
+   * They are kept in a named group rather than merged into the list above so
+   * that the gap between the design and the implementation stays visible: each
+   * one exists because a behaviour the design *requires* had no code to report
+   * itself with.
+   *
+   *  - `RESULT_TOO_LARGE` — §11 row 20 mandates refusing rather than truncating.
+   *  - `PATH_OUTSIDE_PROJECT` — §16 Q5 confines paths to `--project-dir`.
+   *  - `INVALID_ARGUMENT` — semantic validation a Zod schema cannot express.
+   *  - `NOT_FOUND` — the org answered and does not have the named thing, which
+   *    has a different fix from `ORG_NOT_FOUND`.
+   */
+  const BEYOND_DESIGN_4_1 = [
+    'RESULT_TOO_LARGE',
+    'PATH_OUTSIDE_PROJECT',
+    'INVALID_ARGUMENT',
+    'NOT_FOUND',
+  ] as const;
+
+  it('keeps the additions beyond the design enum small and justified', () => {
+    // A guard against the enum quietly becoming a dumping ground: every code
+    // here has a documented reason in errors.ts, and adding a fifth should be a
+    // decision someone makes on purpose.
+    expect(BEYOND_DESIGN_4_1).toHaveLength(4);
+    for (const code of BEYOND_DESIGN_4_1) {
+      expect(SF_MCP_ERROR_CODES).toContain(code);
+    }
   });
 });
 

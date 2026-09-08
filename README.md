@@ -3,11 +3,11 @@
 An MCP server that exposes a Salesforce org to any MCP client, with **hard context bounds on
 every response** and **zero credential handling of its own**.
 
-> **Status: pre-release scaffold.** Milestone 1 of [`docs/DESIGN.md`](docs/DESIGN.md) §15 is
-> complete — the server starts, completes an MCP handshake, and enforces its safety tiers.
-> **No tool is registered yet**, so `tools/list` is empty. Tool logic lands in milestones
-> 4–6, and the full README (all eight required sections, with measured benchmark numbers)
-> lands in milestone 9. Nothing here is publishable yet.
+> **Status: pre-release.** Milestones 1–4 of [`docs/DESIGN.md`](docs/DESIGN.md) §15 are
+> complete — the server starts, completes an MCP handshake, enforces its safety tiers, and
+> registers the **nine Tier 0 read tools and three resources**. The Tier 1 and Tier 2 tools
+> land in milestones 5–6, and the full README (all eight required sections, with measured
+> benchmark numbers) lands in milestone 9. Nothing here is publishable yet.
 
 ## The problem
 
@@ -25,8 +25,20 @@ npm run check          # lint + format + typecheck + test + build
 node dist/bin/sf-mcp.js --help
 ```
 
-Working, and covered by 285 tests:
+Working, and covered by 355 tests:
 
+- **Nine read tools** — `soql_query`, `describe_object`, `list_metadata`,
+  `retrieve_metadata`, `diff_orgs`, `list_apex_classes`, `explain_flow`, `org_limits` and
+  `get_deploy_status`. Every one of them returns through a single runtime that proves the
+  serialized response fits the budget before it is sent; a response that cannot fit even
+  after everything droppable is dropped is **refused with `RESULT_TOO_LARGE`** rather than
+  silently emptied. Each tool has a budget-violation test built on a hostile-scale fixture —
+  a 50,000-row query, a 900-field describe, a 10,000-component listing, a failed deploy with
+  4,000 successes hiding three errors — and a malformed-org-response test.
+- **Three resources** — `org://limits`, `org://deploy-history` and `org://coverage`. These
+  are the cheaper path the tool descriptions point at: the client reads them without
+  spending a tool call. They are bounded by the same rule, at a quarter of the budget, and
+  a failed read returns the explanation as the body rather than a stack trace.
 - **Context budgeting** — `BudgetedWriter` enforces a per-response token budget
   structurally, item by item, never by trimming a serialized string. The invariant has a
   property test over randomised inputs.
@@ -73,7 +85,8 @@ free-text field, and a test asserts the serialized event matches an allowlist.
 
 ## Not yet implemented
 
-- The eleven tools in `docs/DESIGN.md` §9.2 and the three resources in §10.
+- The Tier 1 and Tier 2 tools in `docs/DESIGN.md` §9.2 — `deploy_validate`,
+  `run_apex_tests`, and the mutating tools the confirmation machinery already gates.
 - HTTP transport. `--http` is parsed and then **refused with an explanation** rather than
   silently falling back to stdio, which would leave a client waiting forever.
 - Benchmark numbers. `test/bench` exists but has produced nothing yet, and no figure goes in

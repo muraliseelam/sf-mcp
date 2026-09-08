@@ -31,6 +31,7 @@ function issue(overrides: { orgId18?: string; params?: unknown; issuedAt?: numbe
     orgId18: overrides.orgId18 ?? ORG_A,
     state: {
       nextRecordsUrl: '/services/data/v62.0/query/01g123-500',
+      skipInBatch: 120,
       returnedSoFar: 120,
       totalSize: 50_000,
     },
@@ -51,6 +52,7 @@ describe('round trip', () => {
 
     expect(state).toEqual({
       nextRecordsUrl: '/services/data/v62.0/query/01g123-500',
+      skipInBatch: 120,
       returnedSoFar: 120,
       totalSize: 50_000,
     });
