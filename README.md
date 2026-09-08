@@ -1,108 +1,371 @@
 # sf-mcp
 
-An MCP server that exposes a Salesforce org to any MCP client, with **hard context bounds on
-every response** and **zero credential handling of its own**.
+An MCP server that lets an LLM agent work with a Salesforce org without handing it your
+credentials and without any single answer being able to fill its context window.
 
-> **Status: pre-release.** Milestones 1–8 of [`docs/DESIGN.md`](docs/DESIGN.md) §15 are
-> complete — nine Tier 0 read tools, two Tier 1 tools, three resources, stdio and HTTP
-> transports. The full README (all eight required sections, with measured benchmark numbers)
-> lands in milestone 9. Nothing here is publishable yet.
+> **Status: pre-release, not published.** Milestones 1–9 of [`docs/DESIGN.md`](docs/DESIGN.md)
+> §15 are complete and `npm run check` is green, but the package has no name on npm yet (that
+> is open question Q2), and nothing here has been run against a real org by anybody but its
+> author. Read [Limitations](#limitations-and-known-gaps) before depending on it.
 
 ## The problem
 
-An LLM agent that wants to help with a Salesforce org today has three bad options: shell out
-to the `sf` CLI and parse human-formatted output; hand the agent org credentials; or
-hand-roll a wrapper per client. The first is fragile _and_ unbounded — `sf data query` on a
-50,000-row object fills the agent's entire context window and ends the session. The second is
-unacceptable in any org that matters.
+An agent that wants to help with a Salesforce org today has three options, and all three are
+bad.
 
-## What exists today
+**Shell out to the `sf` CLI.** The output is formatted for humans and unbounded. `sf data
+query "SELECT Id, Name, Description FROM Account"` against an org with 50,000 accounts
+returns every one of them. At roughly 400 bytes a row that is 20 MB, which is several million
+tokens — more than any current model's context window, by a wide margin. The agent does not
+get a truncated answer, it gets no answer: the session ends, the conversation is lost, and
+whoever was using it starts again. The same happens on `sf sobject describe Account` in an
+org with 900 custom fields, and on `sf project list metadata` in an org with 10,000
+components. These are not unusual orgs; they are ordinary enterprise ones.
+
+**Hand the agent org credentials.** Unacceptable in any org that matters, and not something a
+security review approves twice.
+
+**Hand-roll a wrapper per client.** Nobody does this twice, and the second team to need it
+writes it again.
+
+`sf-mcp` is the third option done once: an MCP server that borrows the Salesforce CLI's
+existing auth store rather than holding credentials of its own, and that **cannot** return an
+unbounded response, because the bound is enforced structurally in the single place every tool
+result is built.
+
+## Install
 
 ```bash
-npm install
-npm run check          # lint + format + typecheck + test + build
+# In any MCP client's config. No install step: npx fetches it per run.
+# (The package name is a placeholder until Q2 is decided — see Limitations.)
+npx -y sf-mcp
+
+# Or, if you already have the Salesforce CLI:
+sf plugins install sf-mcp
+sf mcp start
+```
+
+Requires Node ≥ 20.11 and an org the Salesforce CLI can already resolve — check with `sf org
+list`. If the CLI cannot reach your org, neither can this: it implements no login of its own.
+
+Client config, the whole thing:
+
+```json
+{ "mcpServers": { "salesforce": { "command": "npx", "args": ["-y", "sf-mcp"] } } }
+```
+
+## 60-second quickstart
+
+From a clone, with no org configured, you can see the whole surface:
+
+```bash
+npm install && npm run build
 node dist/bin/sf-mcp.js --help
 ```
 
-Working:
+Point a client at it and the first thing the model receives is the server's `instructions`:
 
-- **Nine read tools** — `soql_query`, `describe_object`, `list_metadata`,
-  `retrieve_metadata`, `diff_orgs`, `list_apex_classes`, `explain_flow`, `org_limits` and
-  `get_deploy_status`. Every one of them returns through a single runtime that proves the
-  serialized response fits the budget before it is sent; a response that cannot fit even
-  after everything droppable is dropped is **refused with `RESULT_TOO_LARGE`** rather than
-  silently emptied. Each tool has a budget-violation test built on a hostile-scale fixture —
-  a 50,000-row query, a 900-field describe, a 10,000-component listing, a failed deploy with
-  4,000 successes hiding three errors — and a malformed-org-response test.
-- **Three resources** — `org://limits`, `org://deploy-history` and `org://coverage`. These
-  are the cheaper path the tool descriptions point at: the client reads them without
-  spending a tool call. They are bounded by the same rule, at a quarter of the budget, and
-  a failed read returns the explanation as the body rather than a stack trace.
-- **Context budgeting** — `BudgetedWriter` enforces a per-response token budget
-  structurally, item by item, never by trimming a serialized string. The invariant has a
-  property test over randomised inputs.
-- **Cursors** — opaque, stateless, and bound to one org, so a cursor issued against a
-  sandbox can never silently page against production.
-- **SOQL guard** — a hand-written lexer plus a whitelist validator, with an adversarial test
-  corpus. Rejects DML in code position, comments, statement smuggling and `FOR UPDATE`,
-  while still accepting `WHERE Name = 'Update the contract'`.
-- **Flow explanation** — Flow XML to a numbered step list that emits unknown element types
-  rather than dropping them, and never unrolls a loop.
-- **Two Tier 1 tools** — `deploy_validate` and `run_apex_tests`, registered only under
-  `--allow-write`. Both poll with exponential backoff behind an explicit `wait`; running out
-  of `wait` returns the id and a next step rather than an error.
-- **Safety tiers** — read-only by default; `--allow-write` admits side-effecting tools.
-  Tools above the enabled tier are not registered at all, and the server `instructions`
-  say which flag would enable them.
-- **Transports** — stdio (the default, and what goes in client configs), plus streamable
-  HTTP at `/mcp` with the older HTTP+SSE transport at `/sse` for clients that have not
-  moved. Loopback only unless `--allow-remote` is explicit, and cross-origin browser
-  requests are refused even on loopback.
-- **Two-phase confirmation** — built and tested with **zero Tier 2 tools registered**, so
-  the write path is reviewable before it is reachable.
-- **Org resolution** — reads the Salesforce CLI auth store and never writes it. An unknown
-  alias is an error, never a silent redirect to the default org.
-- **Telemetry** — present and provably inert (see below).
+```
+Org: none resolved yet. The first tool call will resolve one, or tell you how to authenticate.
+Read-only tools are enabled. Not registered in this session: deploy_validate, run_apex_tests
+  — restart the server with --allow-write to enable them.
+Every list is one bounded page (~6000 tokens); narrow your filter before you page, and check
+meta.truncation on every result.
+```
 
-## Safety, in one table
+Ask it _"how many accounts are in California?"_ and a model that has read that writes `SELECT
+COUNT() FROM Account WHERE BillingState = :state` rather than paging 50,000 rows. Ask it
+_"what fields does Account have?"_ against a 900-field org and it gets a ranked shape, not a
+schema dump — plus a hint naming `fieldFilter` as the cheaper next step.
 
-|                    |                                                                                          |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| Default tier       | Read-only. `--allow-write` adds `deploy_validate` and `run_apex_tests`.                  |
-| Tier 2 (mutating)  | **None registered in v1.** The gating machinery ships tested; the tools do not ship.     |
-| Production writes  | Refused unless `--allow-production-write` is explicit.                                   |
-| Unidentifiable org | Treated as production. We fail closed, and say that we did.                              |
-| Credentials        | None handled, stored or written. If the `sf` CLI cannot resolve the org, neither can we. |
-| Network binding    | Loopback only, unless `--allow-remote` is explicit.                                      |
+Every answer has this shape, and `meta` is not optional:
 
-## Telemetry
+```json
+{
+  "data": { "records": [], "totalSize": 50000, "returnedSoFar": 40 },
+  "meta": {
+    "org": { "alias": "uat", "isProduction": false, "assumedProduction": false },
+    "truncation": {
+      "returned": 40,
+      "withheld": 49960,
+      "reason": "token-budget",
+      "cursor": "eyJ2IjoxLCJrIjoic29xbCIsIm8iOiI5Zj...",
+      "hint": "49960 of 50000 rows were withheld to stay within the response budget. Narrowing is usually the better answer: add a WHERE clause, or select fewer fields — wide rows are what exhausted the budget. Otherwise pass this cursor to fetch the next page."
+    },
+    "apiCalls": 1
+  }
+}
+```
 
-Off unless you ask for it, and **this build can send nothing**: the endpoint is `null` in
-the source, so "sends nothing" is a structural fact rather than a promise. It is never
-prompted for, never on by default, and never enabled when `CI` is set.
+To try the HTTP transport instead:
 
-`--telemetry-print` dumps exactly what _would_ be sent so you can check the field list
-rather than trust it. What would be sent: install id, version, node major, OS platform, tool
-name, ok/error, error _code_ from a closed enum, a duration _bucket_, a truncated flag, and
-a salted org hash. What is never sent: SOQL text, bind values, object/field/class/flow
-names, record data, metadata content, org ids, usernames, instance URLs, aliases, file
-paths, error messages, stack traces. The event is a closed struct of primitives with no
-free-text field, and a test asserts the serialized event matches an allowlist.
+```bash
+node dist/bin/sf-mcp.js --http --port 3000
+# sf-mcp: sf-mcp listening on http://127.0.0.1:3000 (streamable HTTP at /mcp, SSE fallback at /sse)
+curl -s http://127.0.0.1:3000/
+```
 
-## Not yet implemented
+## Architecture
 
-- The Tier 2 tools in `docs/DESIGN.md` §9.2 — the mutating tools the confirmation
-  machinery already gates. Q1: none ship in v1.
-- Benchmark numbers. `test/bench` exists but has produced nothing yet, and no figure goes in
-  this README before it is measured.
-- A published package name. `sf-mcp` is unscoped pending a scope decision.
+```mermaid
+flowchart TB
+  subgraph clients["MCP clients"]
+    CD["Claude Desktop / Claude Code"]
+    CU["Cursor · Copilot · Windsurf"]
+  end
 
-## Design
+  subgraph front["Front doors — one binary"]
+    NPX["npx sf-mcp<br/>(stdio)"]
+    HTTP["--http<br/>streamable HTTP + SSE"]
+    SFCLI["sf mcp start"]
+  end
 
-[`docs/DESIGN.md`](docs/DESIGN.md) is the specification: data model, algorithms, the
-failure-mode table that every test row maps to, and the reasoning behind the model-facing
-tool descriptions. Read §7 (context discipline) and §8 (safety model) first; they are the
-two things that make this server different from a CLI wrapper.
+  subgraph core["Server core — pure, no ambient state"]
+    REG["ToolRegistry<br/>tier-filtered at registration"]
+    RT["defineTool runtime<br/>the ONLY place a result is built"]
+    BUD["BudgetedWriter + cursors<br/>the response bound"]
+    GATE["WriteGate<br/>tier · production · API budget"]
+    TEL["Telemetry (opt-in, endpoint unset)"]
+  end
+
+  subgraph sfl["Salesforce layer — the one seam tests mock"]
+    ORGP["OrgProvider<br/>(read)"]
+    WORGP["WriteOrgProvider<br/>(2 enqueue calls)"]
+  end
+
+  STORE["~/.sfdx + ~/.sf<br/>read, never written"]
+  ORG[("Salesforce org<br/>REST · Tooling · Metadata")]
+
+  CD --> NPX
+  CU --> NPX
+  CU --> HTTP
+  NPX --> REG
+  HTTP --> REG
+  SFCLI --> REG
+  REG --> RT --> BUD
+  RT -.-> TEL
+  RT --> ORGP
+  REG --> GATE --> WORGP
+  ORGP --> STORE
+  ORGP --> ORG
+  WORGP --> ORG
+```
+
+Two properties are worth naming, because the compiler enforces them rather than review:
+
+- **`defineTool` is the only place a tool result is built.** A tool is a _body_ that returns
+  items; it never constructs its own response, so it cannot opt out of the budget, the error
+  rendering or the final fit-proof.
+- **`WriteOrgProvider` is not a member of `OrgProvider`,** and the write connection is not a
+  member of the session a read tool receives. A Tier 0 tool declares the narrow context type,
+  so naming the write surface from one is a compile error — not a convention.
+
+## Measured numbers
+
+Everything below was printed by `npm run bench` on the machine stated, from fixtures
+committed in `test/fixtures/`. Re-run it and you will get your own. **No figure in this
+README is an estimate**, and where something has not been measured, the
+[Limitations](#limitations-and-known-gaps) say so.
+
+Hardware: Intel Core 5 120U, 12 logical cores, 8 GB RAM, Windows 11, node v24.19.0.
+
+### What comes back
+
+From `test/bench/report.test.ts`, at the default 6,000-token budget:
+
+| Scenario                  | Offered by the org           | Returned                   | Response | Est. tokens | API calls |
+| ------------------------- | ---------------------------- | -------------------------- | -------- | ----------- | --------- |
+| `soql_query`              | 50,000 rows                  | 40 rows                    | 19,403 B | 5,707       | 1         |
+| `describe_object`         | 900 fields                   | 203 ranked fields          | 19,815 B | 5,828       | 1         |
+| `list_metadata`           | 10,000 components            | 147 components             | 19,513 B | 5,740       | 1         |
+| `get_deploy_status`       | 4,000 successes + 5 failures | **all 5 failures**         | 1,356 B  | 399         | 1         |
+| `soql_query`, paged fully | 10,000 rows                  | 10,000 rows over 250 pages | —        | —           | 254       |
+
+The `soql_query` row is the whole point: 50,000 rows offered, 19 KB returned, and the caller
+told exactly how many were withheld and what to do instead. The `get_deploy_status` row is
+the second point: a failed deploy whose three component errors and two test failures sit
+under 4,000 successes returns **the five failures and a count**, in 1.4 KB — the successes
+never reach the model at all.
+
+The full-walk row is the honest price of stateless cursors: 254 API calls for 250 pages,
+because resuming mid-batch costs one extra call (DESIGN.md §7.3). Every one of those 10,000
+rows comes back exactly once, and that is asserted, not assumed.
+
+### What it costs to work that out
+
+From `test/bench/throughput.test.ts`:
+
+| Operation                      | Scale                     | ms/op  | ops/sec |
+| ------------------------------ | ------------------------- | ------ | ------- |
+| Rank fields (§7.4)             | 900 fields                | 0.915  | 1,093   |
+| Summarise an object            | 900 fields                | 0.040  | 25,151  |
+| Presence diff (§7.5)           | 10,000 × 9,500 components | 10.382 | 96      |
+| `BudgetedWriter` fill (§7.1)   | one 6,000-token page      | 0.042  | 24,081  |
+| Token estimate                 | ~100 KB payload           | 0.148  | 6,755   |
+| `soql_query` end to end        | 50,000 rows offered       | 0.403  | 2,484   |
+| `describe_object` end to end   | 900 fields offered        | 2.002  | 500     |
+| `list_metadata` end to end     | 10,000 components offered | 15.978 | 63      |
+| `get_deploy_status` end to end | 4,000 successes offered   | 1.723  | 581     |
+
+"End to end" means through argument validation, org resolution, paging, the budget writer,
+cursor issue and the final fit-proof, with the Salesforce layer faked — so these are this
+code's cost, not a network round trip.
+
+The 10,000 × 9,500 diff at 10 ms is the number that matters for §7.5's O(n) rule: a quadratic
+diff over 10,000 components is 100 million comparisons and would not appear in this table at
+all.
+
+### Test suite
+
+627 tests across 24 files, in about 8 seconds. Coverage, from `npm run test:coverage`:
+
+| Metric     | Covered   | %     | CI floor |
+| ---------- | --------- | ----- | -------- |
+| Statements | 1964/2066 | 95.06 | 85       |
+| Branches   | 1284/1457 | 88.12 | 85       |
+| Functions  | 403/427   | 94.37 | 85       |
+| Lines      | 1781/1845 | 96.53 | 85       |
+
+No test contacts a Salesforce org or an external service. The HTTP integration tests bind an
+ephemeral port on `127.0.0.1` and drive it from the same process; nothing leaves the machine.
+
+## Tools
+
+Read tools are always available. The two side-effecting ones are **not registered at all**
+without `--allow-write` — they never appear in `tools/list`, so a model cannot see them,
+call them, or argue about them. The server `instructions` name the missing tools and the
+flag, so the model tells you what to restart with instead of guessing.
+
+| Tool                | Tier | For                                 | Bound                                             |
+| ------------------- | ---- | ----------------------------------- | ------------------------------------------------- |
+| `soql_query`        | 0    | records                             | 200 rows default, 2,000 hard, token budget first  |
+| `describe_object`   | 0    | an object's shape and ranked fields | ranked page; `fieldFilter` for the rest           |
+| `list_metadata`     | 0    | what exists, by type                | budget-bounded page + cursor                      |
+| `retrieve_metadata` | 0    | source content                      | paths by default; inlining capped per component   |
+| `diff_orgs`         | 0    | comparing two orgs                  | O(n); content mode refuses above 200 components   |
+| `list_apex_classes` | 0    | the Apex index                      | name and size only by default                     |
+| `explain_flow`      | 0    | a Flow as ordered steps             | numbered steps; loops marked and never unrolled   |
+| `org_limits`        | 0    | governor limits                     | small by construction; costs no daily API request |
+| `get_deploy_status` | 0    | why a deploy failed                 | failures first, successes as a count              |
+| `deploy_validate`   | 1    | will this source deploy?            | check-only by type; `wait` polls with backoff     |
+| `run_apex_tests`    | 1    | running tests                       | failures first, stack traces dropped              |
+
+Three resources cost no tool call at all: `org://limits`, `org://deploy-history` and
+`org://coverage` — the last sorted worst-first, so what survives truncation is what to act on.
+
+## Safety
+
+|                    |                                                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Default            | Read-only. `--allow-write` adds `deploy_validate` and `run_apex_tests`, and nothing else.                  |
+| Tier 2 (mutating)  | **None ship.** The two-phase confirmation machinery is built and tested with zero Tier 2 tools registered. |
+| `deploy_validate`  | Cannot become a deploy: `checkOnly` is the literal type `true`, and no sibling method deploys.             |
+| Production writes  | Refused unless `--allow-production-write` is explicit, which is itself rejected without `--allow-write`.   |
+| Unidentifiable org | Treated as production. Fails closed, and the message says which of the two it is.                          |
+| API budget         | Side-effecting tools refuse at ≥95% of the daily request limit, with the figures.                          |
+| Credentials        | None handled, stored, or written. The CLI auth store is read and never written.                            |
+| Local filesystem   | `sourcePath` arguments are confined to `--project-dir`; traversal outside it is refused, not clamped.      |
+| Network binding    | Loopback only unless `--allow-remote`. `Origin` and `Host` are checked on **every** HTTP request.          |
+| SOQL               | Bind variables only; a hand-written lexer rejects DML and `FOR UPDATE` in code position.                   |
+
+Why `deploy_validate` and `run_apex_tests` are gated even though neither persists data: a
+check-only deploy takes an **org-wide deploy lock** and can block a colleague's real
+deployment, and a test run **enqueues async Apex** against a daily limit. Both are side
+effects on a resource other people share.
+
+The HTTP `Origin` check is not theatre. A local MCP server is not attacked over the network;
+it is attacked through the browser. Any page you visit can issue a cross-origin `POST
+http://127.0.0.1:3000/mcp`, and a firewall cannot help, because the request comes from inside
+your machine.
+
+## Configuration
+
+| Flag                        | Default     | Effect                                                                 |
+| --------------------------- | ----------- | ---------------------------------------------------------------------- |
+| `--allow-write`             | off         | Registers the Tier 1 tools.                                            |
+| `--allow-production-write`  | off         | Permits a Tier 1 call against a production org. Needs `--allow-write`. |
+| `--max-response-tokens <n>` | `6000`      | Per-response budget. Range 1,000–50,000.                               |
+| `--target-org <alias>`      | CLI default | Org to expose. An unknown alias is an error, never a fallback.         |
+| `--api-version <version>`   | org maximum | Pins the REST API version.                                             |
+| `--project-dir <path>`      | cwd         | Root that `sourcePath` arguments are confined to.                      |
+| `--http`                    | off         | Serve HTTP instead of stdio.                                           |
+| `--port <n>`                | `3000`      | HTTP port. `0` asks the OS for a free one, and the server prints it.   |
+| `--host <host>`             | `127.0.0.1` | HTTP host. Non-loopback requires `--allow-remote`.                     |
+| `--allow-remote`            | off         | Permits a non-loopback bind and relaxes the Origin/Host check.         |
+| `--telemetry`               | off         | Opt in. Also `SF_MCP_TELEMETRY=1`. Never on when `CI` is set.          |
+| `--telemetry-print`         | off         | Print exactly what telemetry would send, and send nothing.             |
+
+`sf mcp start` takes the same options as oclif flags and round-trips them through the same
+parser, so there is one set of defaults and one place the loopback refusal lives.
+
+### Telemetry
+
+Off unless you ask, and **this build can send nothing**: the endpoint is `null` in the source,
+so "sends nothing" is a structural fact rather than a promise.
+
+What would be sent: install id, version, node major, OS platform, tool name, ok/error, an
+error _code_ from the closed enum, a duration _bucket_, a truncated flag, and an org hash
+salted with the install id — so the same org hashes differently on different installs.
+
+What is never sent: SOQL text, bind values, object/field/class/flow names, record data,
+metadata content, org ids, usernames, instance URLs, aliases, file paths, error messages,
+stack traces. The event is a closed struct of primitives with no free-text field, and a test
+asserts the serialized event matches an allowlist. `--telemetry-print` dumps it so you can
+check rather than trust.
+
+## Limitations and known gaps
+
+**Not published, and not named.** The npm scope is undecided (DESIGN.md §16 Q2). The install
+block above uses a placeholder. Nothing is on npm.
+
+**Never run against a real org by anyone but its author.** Every test uses a fake at the
+`OrgProvider` seam. That is deliberate, and it is what makes the suite trustworthy about
+_this code_ — but it means the adapter that actually talks to `@salesforce/core`, `jsforce`
+and `source-deploy-retrieve` (`src/salesforce/salesforceOrgProvider.ts`) is **exercised by no
+test**. It is kept as thin as it can be, with every decision pushed into pure modules that
+are tested, precisely because it is the unproven part. Treat first contact with a real org as
+the first real test.
+
+**The token estimator has not been validated against a real tokenizer.** `ceil(utf8Bytes /
+3.4)` is deliberately pessimistic for JSON, and the budget is enforced against it exactly —
+but 3.4 is a considered choice, not a ratio measured against any model's tokenizer, and this
+README therefore states no bytes-per-token accuracy figure. If the true ratio is worse than
+3.4 for your content, responses will be larger in tokens than the budget implies. It is one
+constant in `src/context/budget.ts`.
+
+**No Tier 2 tools.** No DML, no anonymous Apex, no destructive changes. The gating machinery
+ships built and tested with nothing behind it, so the write path is reviewable before it is
+reachable. Whether to ship any is DESIGN.md §16 Q1.
+
+**HTTP mode has no authentication.** None. It binds loopback, checks `Origin` and `Host`, and
+that is the whole of the arrangement. `--allow-remote` does not add auth; it removes those
+checks, and it is only correct behind your own authenticating proxy.
+
+**`deploy_validate` needs local source.** It resolves components from `sourcePath` on the
+machine running the server, so it is useful from a checkout and not from a client with no
+working copy.
+
+**Content-mode `diff_orgs` is capped at 200 components** and refuses rather than truncating
+above it. A shortened diff reads as "these are the differences", which would be wrong rather
+than merely incomplete.
+
+**`@salesforce/apex-node` is a declared dependency and is unused.** `run_apex_tests` uses the
+raw Tooling API. Whether to drop the dependency is DESIGN.md §16 Q3 and has not been decided,
+so it is still declared.
+
+**Progress notifications are capped at 16 per call** and each message is truncated. A tool
+that polls for the full 120 seconds makes eight checks, so the cap is slack — but it is a
+cap, not an assumption about the caller.
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). `npm run check` (lint + format + typecheck + test +
+build) must be green, and CI additionally enforces the coverage floor.
+
+[`docs/DESIGN.md`](docs/DESIGN.md) is the specification, and it is worth reading before the
+code: §7 (context discipline) and §8 (the safety model) are the two things that make this
+different from a CLI wrapper, §11 is the failure-mode table every test row maps to, and §17
+lists the places the design turned out to be wrong.
 
 ## Licence
 
