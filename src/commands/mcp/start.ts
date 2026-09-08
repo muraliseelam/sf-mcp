@@ -76,11 +76,13 @@ export default class McpStart extends SfCommand<void> {
     });
 
     const telemetry = createTelemetry(config.telemetry);
+
+    // One provider object satisfies both seams; they are separate *interfaces*
+    // so that a Tier 0 tool cannot reach the write half, not separate objects.
+    const provider = createSalesforceOrgProvider({ apiVersion: config.apiVersion });
+
     const { server } = buildServer(
-      {
-        orgProvider: createSalesforceOrgProvider({ apiVersion: config.apiVersion }),
-        telemetry,
-      },
+      { orgProvider: provider, writeProvider: provider, telemetry },
       config,
     );
 

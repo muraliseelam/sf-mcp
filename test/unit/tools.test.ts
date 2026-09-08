@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { estimateTokens } from '../../src/context/budget.js';
+import { estimateTokensOfJson } from '../../src/context/budget.js';
 import { V1_TOOL_NAMES } from '../../src/tools/index.js';
 import { MAX_HINT_CHARS } from '../../src/tools/runtime.js';
 import type { Envelope, TruncationNote } from '../../src/types.js';
@@ -60,7 +60,7 @@ async function assertFitsBudget(
   const text = result.content[0]?.text ?? '';
 
   expect(result.isError).not.toBe(true);
-  expect(estimateTokens(text)).toBeLessThanOrEqual(h.config.maxResponseTokens);
+  expect(estimateTokensOfJson(text)).toBeLessThanOrEqual(h.config.maxResponseTokens);
 
   return JSON.parse(text) as Envelope<unknown>;
 }

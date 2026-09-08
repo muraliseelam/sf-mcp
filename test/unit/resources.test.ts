@@ -35,6 +35,9 @@ function resources(options: FakeOrgProviderOptions & { argv?: string[] } = {}) {
     identity: { installId: 'test-install', version: '0.1.0', nodeMajor: 22, platform: 'linux' },
     caches: createToolCaches(() => FROZEN_NOW),
     now: () => FROZEN_NOW,
+    // Resources never poll, so this is here to satisfy the context and would be
+    // a bug if it were ever called.
+    sleep: () => Promise.reject(new Error('a resource must not sleep')),
   };
   const built = buildResources(ctx);
   const byUri = new Map(built.map((resource) => [resource.uri, resource]));

@@ -64,6 +64,43 @@ export function toLimitSummaries(
   return summaries.sort((a, b) => b.percentUsed - a.percentUsed || compare(a.name, b.name));
 }
 
+/**
+ * What is left of the daily API request budget. `null` when the org did not
+ * report it — which is a real case, and different from reporting zero.
+ */
+export interface ApiHeadroom {
+  used: number;
+  max: number;
+  remaining: number;
+  /** 0–100, one decimal place. */
+  percentUsed: number;
+  /** At or above {@link LIMIT_WARNING_THRESHOLD}. Row 12 gates Tier 1 on this. */
+  exhausted: boolean;
+}
+
+/**
+ * Reads the daily request budget out of a `/limits` payload (row 12).
+ *
+ * Returns `null` rather than a zeroed struct when the limit is absent or
+ * malformed: "we do not know" and "there is none left" must not be the same
+ * value, because one of them is a reason to refuse a Tier 1 call and the other
+ * is not.
+ */
+export function apiHeadroom(
+  limits: Readonly<Record<string, OrgLimit>> | undefined,
+): ApiHeadroom | null {
+  const entry = toLimitSummaries(limits).find((summary) => summary.name === DAILY_API_REQUESTS);
+  if (entry === undefined || entry.max <= 0) return null;
+
+  return {
+    used: entry.used,
+    max: entry.max,
+    remaining: entry.remaining,
+    percentUsed: entry.percentUsed,
+    exhausted: entry.used / entry.max >= LIMIT_WARNING_THRESHOLD,
+  };
+}
+
 export function filterLimits(
   summaries: readonly LimitSummary[],
   filter: string | undefined,

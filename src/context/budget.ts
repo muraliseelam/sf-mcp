@@ -37,6 +37,24 @@ export function estimateTokens(value: unknown): number {
 }
 
 /**
+ * Token estimate for text that has **already been serialized**.
+ *
+ * Not the same as `estimateTokens(text)`, and the difference is a trap worth
+ * naming: `estimateTokens` treats its argument as a value to be serialized, so
+ * handing it a JSON string measures that string *re-encoded as a JSON string* —
+ * every `"` becomes `\"`, and a JSON payload is roughly a tenth quotes. The
+ * response that reaches the model is the text itself, so this is the measure the
+ * budget is a promise about.
+ *
+ * Using the wrong one made `finalizeEnvelope`'s fit-proof about 10% stricter
+ * than `BudgetedWriter`'s own accounting, so the drop loop fired on pages that
+ * genuinely fitted — and until the cursor fix that meant a paged walk lost rows.
+ */
+export function estimateTokensOfJson(text: string): number {
+  return estimateTokensFromBytes(utf8Bytes(text));
+}
+
+/**
  * `JSON.stringify` really returns `undefined` for `undefined`, functions and
  * symbols, whatever the lib types promise. None of those is a valid payload
  * here, so each is measured as `null` — which is exactly what it would serialize

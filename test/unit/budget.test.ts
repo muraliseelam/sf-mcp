@@ -13,8 +13,12 @@ import {
   BudgetedWriter,
   estimateTokens,
   estimateTokensFromBytes,
+  estimateTokensOfJson,
   utf8Bytes,
 } from '../../src/context/budget.js';
+import { SfMcpError } from '../../src/errors.js';
+import { finalizeEnvelope } from '../../src/tools/runtime.js';
+import type { OrgSummary } from '../../src/types.js';
 
 describe('estimation', () => {
   it('counts UTF-8 bytes, not characters', () => {
@@ -189,3 +193,120 @@ function randomRow(random: () => number): Record<string, unknown> {
   }
   return row;
 }
+
+const ORG: OrgSummary = {
+  alias: 'uat',
+  username: 'sam@example.com.uat',
+  instanceUrl: 'https://example.my.salesforce.com',
+  isProduction: false,
+  assumedProduction: false,
+};
+
+describe('estimateTokensOfJson', () => {
+  it('measures the text itself, not the text re-encoded as a JSON string', () => {
+    // The trap: `estimateTokens` serialises its argument, so handing it a JSON
+    // payload measures every `"` twice. A JSON object is roughly a tenth quotes,
+    // so the two differ by enough to fire the fit-proof's drop loop on pages
+    // that genuinely fitted — which is how it was found.
+    const text = JSON.stringify({ alpha: 'one', beta: 'two', gamma: 'three' });
+
+    expect(estimateTokensOfJson(text)).toBe(estimateTokensFromBytes(utf8Bytes(text)));
+    expect(estimateTokens(text)).toBeGreaterThan(estimateTokensOfJson(text));
+  });
+
+  it('agrees with estimateTokens on the value that produced the text', () => {
+    const value = { alpha: 'one', beta: [1, 2, 3] };
+
+    expect(estimateTokensOfJson(JSON.stringify(value))).toBe(estimateTokens(value));
+  });
+});
+
+describe('finalizeEnvelope: the fit-proof of last resort', () => {
+  const wide = Array.from({ length: 40 }, (_, index) => ({
+    id: `row-${index}`,
+    body: 'x'.repeat(400),
+  }));
+
+  it('returns the page untouched when it already fits', () => {
+    const { envelope } = finalizeEnvelope({
+      items: [{ id: 'one' }],
+      toData: (items) => ({ rows: items }),
+      truncation: null,
+      org: ORG,
+      apiCalls: 1,
+      maxTokens: 6_000,
+    });
+
+    expect(envelope.data).toEqual({ rows: [{ id: 'one' }] });
+    expect(envelope.meta.truncation).toBeNull();
+  });
+
+  it('sheds trailing items rather than emitting an over-budget response', () => {
+    const { text, envelope } = finalizeEnvelope({
+      items: wide,
+      toData: (items) => ({ rows: items }),
+      truncation: null,
+      org: ORG,
+      apiCalls: 1,
+      maxTokens: 1_000,
+    });
+
+    expect(estimateTokensOfJson(text)).toBeLessThanOrEqual(1_000);
+    expect((envelope.data as { rows: unknown[] }).rows.length).toBeLessThan(wide.length);
+  });
+
+  it('drops the cursor when it sheds, because the cursor described the longer page', () => {
+    // Keeping it would skip exactly the shed rows on the next page — silently,
+    // with a `withheld` count that says everything is accounted for.
+    const { envelope } = finalizeEnvelope({
+      items: wide,
+      toData: (items) => ({ rows: items }),
+      truncation: {
+        returned: wide.length,
+        withheld: 100,
+        reason: 'token-budget',
+        cursor: 'a-cursor-for-the-longer-page',
+        hint: 'pass this cursor',
+      },
+      org: ORG,
+      apiCalls: 1,
+      maxTokens: 1_000,
+    });
+
+    expect(envelope.meta.truncation?.cursor).toBeNull();
+    expect(envelope.meta.truncation?.hint).toContain('cannot be continued with a cursor');
+    expect(envelope.meta.truncation?.hint).toContain('Re-run the request');
+  });
+
+  it('counts every shed item once, however many rounds the loop took', () => {
+    const { envelope } = finalizeEnvelope({
+      items: wide,
+      toData: (items) => ({ rows: items }),
+      truncation: null,
+      org: ORG,
+      apiCalls: 1,
+      maxTokens: 1_000,
+    });
+    const kept = (envelope.data as { rows: unknown[] }).rows.length;
+
+    expect(envelope.meta.truncation?.withheld).toBe(wide.length - kept);
+  });
+
+  it('refuses an indivisible payload rather than answering with null', () => {
+    // `data: null` plus a truncation note reads as "the org had nothing", which
+    // is a wrong answer rather than a missing one.
+    const act = () =>
+      finalizeEnvelope({
+        items: [{ body: 'x'.repeat(100_000) }],
+        toData: (items) => items[0],
+        droppable: false,
+        truncation: null,
+        org: ORG,
+        apiCalls: 1,
+        maxTokens: 1_000,
+      });
+
+    expect(act).toThrow(SfMcpError);
+    expect(act).toThrow(/does not fit in the response budget/);
+  });
+});

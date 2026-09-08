@@ -12,6 +12,8 @@
  */
 
 import type { OrgIdentity } from '../types.js';
+import type { EnqueueApexTestsRequest } from './apexTests.js';
+import type { ValidationDeployOptions } from './deployRequest.js';
 import type { AuthorizedOrg } from './orgResolution.js';
 
 /**
@@ -175,6 +177,12 @@ export interface DeployStatusResult {
   status?: string | undefined;
   done?: boolean | undefined;
   success?: boolean | undefined;
+  /**
+   * True when the deployment was a validation. Surfaced because a deploy id on
+   * its own does not say whether anything was persisted, and that is the first
+   * thing a reader needs to know about one.
+   */
+  checkOnly?: boolean | undefined;
   numberComponentsTotal?: number | undefined;
   numberComponentsDeployed?: number | undefined;
   numberComponentErrors?: number | undefined;
@@ -192,6 +200,73 @@ export interface DeployStatusResult {
       }
     | undefined;
 }
+
+// --- The write surface -------------------------------------------------------
+
+/**
+ * The org calls that have a side effect. Two of them, both enqueue-only.
+ *
+ * This is a **separate interface from {@link OrgConnection}, on purpose**, and
+ * it is reached through a **separate provider** ({@link WriteOrgProvider}) that
+ * is not a member of {@link OrgProvider}. That split is what keeps §8.1's tier
+ * boundary a property of the type system rather than of review:
+ *
+ * - A tool body receives its org as an `OrgSession`, whose `connection` is an
+ *   `OrgConnection`. There is no write member on it to reach for.
+ * - A tool body receives its context typed `ToolContext`, whose `orgProvider` is
+ *   an `OrgProvider`. There is no `getWriteConnection` on it to reach for.
+ * - Only `defineWriteTool` takes a `WriteToolContext` and only it puts an
+ *   `OrgWriteConnection` into a body's scope, as a parameter that read tool
+ *   bodies simply do not have.
+ *
+ * So a Tier 0 tool cannot acquire a side effect by reaching for one: naming any
+ * of this from a file whose context is a `ToolContext` is a compile error.
+ *
+ * Both members **enqueue and return**. Neither waits, and neither reads status —
+ * status is read back through `OrgConnection`, which is why polling a deploy or
+ * a test run needs no write access at all.
+ */
+export interface OrgWriteConnection {
+  /**
+   * Starts a **check-only** Metadata API deploy and returns its id.
+   *
+   * There is deliberately no sibling that performs a real deploy, and
+   * `ValidationDeployOptions.checkOnly` is the literal type `true` — see
+   * `deployRequest.ts`. Validation is not a mode of this call; it is the whole
+   * of it.
+   */
+  validateDeploy(input: ValidateDeployInput): Promise<DeployStartResult>;
+
+  /** Enqueues an async Apex test run and returns the `AsyncApexJob` id. */
+  enqueueApexTests(input: EnqueueApexTestsRequest): Promise<{ testRunId: string }>;
+}
+
+export interface ValidateDeployInput {
+  /** Absolute, already proven inside `--project-dir` by `resolveInsideProject`. */
+  sourcePath: string;
+  /** Restricts the validation to these components. Empty means "everything found". */
+  include: readonly MetadataComponentRef[];
+  options: ValidationDeployOptions;
+}
+
+export interface DeployStartResult {
+  deployId: string;
+  /** Components the source resolved to, so the caller can say what it validated. */
+  componentCount: number;
+}
+
+/**
+ * The write provider.
+ *
+ * Kept out of {@link OrgProvider} rather than added to it: `ToolContext` carries
+ * an `OrgProvider`, so anything on that interface is reachable from every tool
+ * body in the server, including the Tier 0 ones.
+ */
+export interface WriteOrgProvider {
+  getWriteConnection(alias: string | undefined): Promise<OrgWriteConnection>;
+}
+
+// --- Resolution --------------------------------------------------------------
 
 export interface ResolvedConnection {
   connection: OrgConnection;
