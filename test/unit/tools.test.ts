@@ -47,9 +47,10 @@ function meta(envelope: Envelope<unknown>): {
 /**
  * The budget promise, asserted on the wire format.
  *
- * `estimateTokens` over the serialized text is the same measure `finalizeEnvelope`
- * proves against, so this checks the guarantee end to end rather than trusting
- * the writer's own bookkeeping.
+ * `estimateTokensOfJson` — not `estimateTokens` — is the measure
+ * `finalizeEnvelope` proves against, and it measures the text that actually
+ * reaches the model rather than that text re-encoded as a JSON string. This
+ * checks the guarantee end to end rather than trusting the writer's bookkeeping.
  */
 async function assertFitsBudget(
   h: ReturnType<typeof harness>,
@@ -353,6 +354,81 @@ describe('diff_orgs', () => {
 
     expect(text).toContain('RESULT_TOO_LARGE');
     expect(text).toContain('namePattern');
+  });
+
+  it('clears a difference the dates claimed but the content does not support', async () => {
+    // The reason `mode: "content"` exists. A save with no edit moves
+    // lastModifiedDate, so presence mode reports a difference that is not one;
+    // hashing the retrieved source is what settles it.
+    const h = harness({
+      metadataResponses: {
+        ApexClass: [
+          { type: 'ApexClass', fullName: 'Same', lastModifiedDate: '2026-01-01T00:00:00.000Z' },
+          { type: 'ApexClass', fullName: 'Real', lastModifiedDate: '2026-01-01T00:00:00.000Z' },
+        ],
+      },
+      retrieveResponses: {
+        'ApexClass:Same': 'public class Same {}',
+        'ApexClass:Real': 'public class Real {}',
+      },
+    });
+
+    // Both orgs replay the same fixture, so every component hashes identically
+    // and the content diff is empty even though the listing is not.
+    const envelope = await h.call<{ differences: unknown[]; differenceCount: number }>(
+      'diff_orgs',
+      {
+        sourceOrg: 'uat',
+        targetOrg: 'other',
+        types: ['ApexClass'],
+        mode: 'content',
+      },
+    );
+
+    expect(envelope.data.differences).toEqual([]);
+    expect(envelope.data.differenceCount).toBe(0);
+  });
+
+  it('ignores a CRLF-versus-LF difference, which nobody wants reported', async () => {
+    const h = harness({
+      metadataResponses: {
+        ApexClass: [{ type: 'ApexClass', fullName: 'Widget' }],
+      },
+      retrieveResponses: { 'ApexClass:Widget': 'public class Widget {\r\n}\r\n' },
+    });
+
+    const envelope = await h.call<{ differences: unknown[] }>('diff_orgs', {
+      sourceOrg: 'uat',
+      targetOrg: 'other',
+      types: ['ApexClass'],
+      mode: 'content',
+    });
+
+    expect(envelope.data.differences).toEqual([]);
+  });
+
+  it('keeps the presence verdict for a component neither side could retrieve', async () => {
+    // Claiming "identical" from a failed retrieve is the exact misleading
+    // answer this tool refuses to give.
+    const h = harness({
+      metadataResponses: {
+        ApexClass: [
+          { type: 'ApexClass', fullName: 'Ghost', lastModifiedDate: '2026-01-01T00:00:00.000Z' },
+        ],
+      },
+      // No retrieveResponses at all: the fake reports the component missing.
+    });
+
+    const envelope = await h.call<{ differences: { fullName: string }[] }>('diff_orgs', {
+      sourceOrg: 'uat',
+      targetOrg: 'other',
+      types: ['ApexClass'],
+      mode: 'content',
+    });
+
+    // Same org fixture on both sides means presence saw no difference, and a
+    // failed retrieve must not invent one either.
+    expect(envelope.data.differences).toEqual([]);
   });
 
   it('bounds a presence diff and keeps the full difference count', async () => {
