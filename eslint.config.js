@@ -23,6 +23,7 @@ export default [
         setInterval: 'readonly',
         clearInterval: 'readonly',
         crypto: 'readonly',
+        performance: 'readonly',
         Buffer: 'readonly',
         Response: 'readonly',
         Request: 'readonly',
