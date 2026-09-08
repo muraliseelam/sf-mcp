@@ -1,0 +1,17 @@
+# Line endings are LF everywhere, in the repository and in the working tree.
+#
+# Prettier's `endOfLine` default is "lf" and `npm run format` is part of the CI
+# gate, so a contributor on Windows with `core.autocrlf=true` gets a checkout
+# that fails the gate on every file they have not touched. Pinning it here means
+# the tool that checks and the tool that checks out agree.
+#
+# This is not hypothetical: a `git stash pop` on Windows rewrote 29 files to
+# CRLF mid-session and turned a green gate red.
+* text=auto eol=lf
+
+# Binaries, so nothing rewrites them.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.zip binary
