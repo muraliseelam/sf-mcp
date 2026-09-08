@@ -10,11 +10,16 @@
  * there corrupts the protocol.
  */
 
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+
 import { ConfigError, parseConfig } from '../config.js';
 import { buildServer } from '../server/createServer.js';
 import { createSalesforceOrgProvider } from '../salesforce/salesforceOrgProvider.js';
 import { createTelemetry } from '../telemetry/telemetry.js';
 import { connectTransport } from '../transports/index.js';
+
+/** Kept in step with package.json by the release process. */
+const VERSION = '0.1.0';
 
 const HELP = `sf-mcp — Salesforce MCP server
 
@@ -34,8 +39,8 @@ Org
   --project-dir <path>          confine sourcePath arguments to this directory (default: cwd)
 
 Transport
-  --http                        serve over HTTP instead of stdio (not in this build)
-  --port <n>                    HTTP port (default 3000)
+  --http                        serve over HTTP instead of stdio
+  --port <n>                    HTTP port (default 3000); 0 asks the OS for a free one
   --host <host>                 HTTP host (default 127.0.0.1)
   --allow-remote                required to bind a non-loopback host
 
@@ -60,15 +65,29 @@ async function main(): Promise<void> {
   // that a Tier 0 tool cannot reach the write half, not separate objects.
   const provider = createSalesforceOrgProvider({ apiVersion: config.apiVersion });
 
-  const { server } = buildServer(
-    { orgProvider: provider, writeProvider: provider, telemetry },
-    config,
-  );
+  // The provider is shared across HTTP sessions and the server is not: the
+  // provider owns the connection to the org, which every session is entitled to
+  // reuse, while a server owns a transport, which is per-session.
+  const createMcpServer = (): McpServer =>
+    buildServer({ orgProvider: provider, writeProvider: provider, telemetry }, config).server;
 
-  await connectTransport(server, config);
+  const transport = await connectTransport({
+    server: createMcpServer(),
+    createMcpServer,
+    config,
+    version: VERSION,
+    // stdout is the MCP stream in stdio mode; diagnostics only ever go here.
+    log: (line) => process.stderr.write(`sf-mcp: ${line}\n`),
+  });
 
   const shutdown = (): void => {
-    void telemetry.shutdown().finally(() => process.exit(0));
+    const stopped =
+      transport.kind === 'http' ? transport.server.close() : Promise.resolve<void>(undefined);
+    void stopped
+      .catch(() => undefined)
+      .then(() => telemetry.shutdown())
+      .catch(() => undefined)
+      .finally(() => process.exit(0));
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

@@ -162,10 +162,14 @@ export function parseConfig(input: ParseConfigInput): ServerConfig {
       `Pass --max-response-tokens ${DEFAULT_MAX_RESPONSE_TOKENS} (the default) or a value in range.`,
     );
   }
-  if (port < 1 || port > 65_535) {
+  // Zero is allowed and means "ask the operating system for a free port". The
+  // server prints the port it was given, so an ephemeral bind is usable rather
+  // than merely legal — and a scripted caller no longer has to guess a port
+  // nothing else is holding.
+  if (port < 0 || port > 65_535) {
     throw new ConfigError(
-      `--port must be between 1 and 65535; received ${port}.`,
-      `Pass --port ${DEFAULT_HTTP_PORT} or another free port.`,
+      `--port must be 0 or between 1 and 65535; received ${port}.`,
+      `Pass --port ${DEFAULT_HTTP_PORT}, another free port, or --port 0 to let the OS choose one.`,
     );
   }
 

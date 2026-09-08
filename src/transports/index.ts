@@ -1,28 +1,54 @@
 /**
- * Transport selection.
+ * Transport selection. DESIGN.md §6.
  *
- * HTTP lands in milestone 7 (DESIGN.md §15). Until then `--http` is refused
- * loudly at startup rather than silently falling back to stdio: a caller who
- * asked for a listening port and got a stdio server would see a client that
- * never connects and no explanation.
+ * stdio is the primary front door and what goes in client configs; HTTP is for
+ * clients that cannot spawn a process. The two differ in more than plumbing —
+ * stdio has exactly one session and HTTP has many, each with its own server —
+ * so the shapes they return differ too, and the caller is told which it got
+ * rather than having to guess.
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { ConfigError, type ServerConfig } from '../config.js';
+import type { ServerConfig } from '../config.js';
+import { serveHttp, type HttpLogger, type RunningHttpServer } from './http.js';
 import { connectStdio } from './stdio.js';
 
-export async function connectTransport(server: McpServer, config: ServerConfig): Promise<void> {
-  switch (config.transport.kind) {
+export interface ConnectTransportDeps {
+  /**
+   * The already-built server, for stdio.
+   *
+   * HTTP ignores it and uses the factory instead: one `McpServer` serves one
+   * transport, and HTTP serves many clients.
+   */
+  server: McpServer;
+  /** A fresh server per HTTP session. Ignored by stdio. */
+  createMcpServer: () => McpServer;
+  config: ServerConfig;
+  version: string;
+  /** Diagnostics. Never stdout in stdio mode — that is the protocol stream. */
+  log?: HttpLogger;
+}
+
+export type ConnectedTransport = { kind: 'stdio' } | { kind: 'http'; server: RunningHttpServer };
+
+export async function connectTransport(deps: ConnectTransportDeps): Promise<ConnectedTransport> {
+  switch (deps.config.transport.kind) {
     case 'stdio':
-      await connectStdio(server);
-      return;
-    case 'http':
-      throw new ConfigError(
-        'HTTP transport is not implemented in this build (it lands in milestone 7). Refusing rather than silently starting a stdio server, which would leave your client waiting for a connection that never arrives.',
-        'Drop --http to run over stdio, which is the mode MCP client configs use.',
-      );
+      await connectStdio(deps.server);
+      return { kind: 'stdio' };
+
+    case 'http': {
+      const server = await serveHttp({
+        createMcpServer: deps.createMcpServer,
+        config: deps.config,
+        version: deps.version,
+        ...(deps.log === undefined ? {} : { log: deps.log }),
+      });
+      return { kind: 'http', server };
+    }
   }
 }
 
-export { connectStdio };
+export { connectStdio, serveHttp };
+export type { RunningHttpServer, HttpLogger };

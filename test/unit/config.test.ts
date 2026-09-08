@@ -112,9 +112,15 @@ describe('transport binding', () => {
     expect(() => parse(['--host', '0.0.0.0'])).not.toThrow();
   });
 
+  it('accepts port 0, which asks the OS for a free port', () => {
+    // The server prints the port it was given, so an ephemeral bind is usable
+    // rather than merely legal.
+    expect(parse(['--http', '--port', '0']).transport.port).toBe(0);
+  });
+
   it('rejects a port outside the valid range', () => {
-    expect(() => parse(['--http', '--port', '0'])).toThrow(/between 1 and 65535/);
-    expect(() => parse(['--http', '--port', '70000'])).toThrow(/between 1 and 65535/);
+    expect(() => parse(['--http', '--port', '-1'])).toThrow(/0 or between 1 and 65535/);
+    expect(() => parse(['--http', '--port', '70000'])).toThrow(/0 or between 1 and 65535/);
   });
 });
 

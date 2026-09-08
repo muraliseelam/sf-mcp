@@ -28,6 +28,9 @@ export default [
         Request: 'readonly',
         RequestInit: 'readonly',
         URL: 'readonly',
+        URLSearchParams: 'readonly',
+        // Node's own ambient namespace, for `NodeJS.ErrnoException`.
+        NodeJS: 'readonly',
         TextEncoder: 'readonly',
         TextDecoder: 'readonly',
       },

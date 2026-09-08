@@ -3,11 +3,10 @@
 An MCP server that exposes a Salesforce org to any MCP client, with **hard context bounds on
 every response** and **zero credential handling of its own**.
 
-> **Status: pre-release.** Milestones 1–4 of [`docs/DESIGN.md`](docs/DESIGN.md) §15 are
-> complete — the server starts, completes an MCP handshake, enforces its safety tiers, and
-> registers the **nine Tier 0 read tools and three resources**. The Tier 1 and Tier 2 tools
-> land in milestones 5–6, and the full README (all eight required sections, with measured
-> benchmark numbers) lands in milestone 9. Nothing here is publishable yet.
+> **Status: pre-release.** Milestones 1–8 of [`docs/DESIGN.md`](docs/DESIGN.md) §15 are
+> complete — nine Tier 0 read tools, two Tier 1 tools, three resources, stdio and HTTP
+> transports. The full README (all eight required sections, with measured benchmark numbers)
+> lands in milestone 9. Nothing here is publishable yet.
 
 ## The problem
 
@@ -25,7 +24,7 @@ npm run check          # lint + format + typecheck + test + build
 node dist/bin/sf-mcp.js --help
 ```
 
-Working, and covered by 355 tests:
+Working:
 
 - **Nine read tools** — `soql_query`, `describe_object`, `list_metadata`,
   `retrieve_metadata`, `diff_orgs`, `list_apex_classes`, `explain_flow`, `org_limits` and
@@ -49,9 +48,16 @@ Working, and covered by 355 tests:
   while still accepting `WHERE Name = 'Update the contract'`.
 - **Flow explanation** — Flow XML to a numbered step list that emits unknown element types
   rather than dropping them, and never unrolls a loop.
+- **Two Tier 1 tools** — `deploy_validate` and `run_apex_tests`, registered only under
+  `--allow-write`. Both poll with exponential backoff behind an explicit `wait`; running out
+  of `wait` returns the id and a next step rather than an error.
 - **Safety tiers** — read-only by default; `--allow-write` admits side-effecting tools.
   Tools above the enabled tier are not registered at all, and the server `instructions`
   say which flag would enable them.
+- **Transports** — stdio (the default, and what goes in client configs), plus streamable
+  HTTP at `/mcp` with the older HTTP+SSE transport at `/sse` for clients that have not
+  moved. Loopback only unless `--allow-remote` is explicit, and cross-origin browser
+  requests are refused even on loopback.
 - **Two-phase confirmation** — built and tested with **zero Tier 2 tools registered**, so
   the write path is reviewable before it is reachable.
 - **Org resolution** — reads the Salesforce CLI auth store and never writes it. An unknown
@@ -85,10 +91,8 @@ free-text field, and a test asserts the serialized event matches an allowlist.
 
 ## Not yet implemented
 
-- The Tier 1 and Tier 2 tools in `docs/DESIGN.md` §9.2 — `deploy_validate`,
-  `run_apex_tests`, and the mutating tools the confirmation machinery already gates.
-- HTTP transport. `--http` is parsed and then **refused with an explanation** rather than
-  silently falling back to stdio, which would leave a client waiting forever.
+- The Tier 2 tools in `docs/DESIGN.md` §9.2 — the mutating tools the confirmation
+  machinery already gates. Q1: none ship in v1.
 - Benchmark numbers. `test/bench` exists but has produced nothing yet, and no figure goes in
   this README before it is measured.
 - A published package name. `sf-mcp` is unscoped pending a scope decision.
