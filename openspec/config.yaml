@@ -1,13 +1,30 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+# Project context. The full version lives in openspec/project.md — read that
+# first; it is written so no session needs to read docs/DESIGN.md.
+context: |
+  sf-mcp: an MCP server exposing a Salesforce org, with hard context bounds on every
+  response and zero credential handling of its own. READ openspec/project.md FIRST —
+  it carries the architecture, the invariants, the conventions and the environment
+  notes, and it is two minutes to read.
+
+  The three seams that carry the design:
+    - OrgProvider (src/salesforce/orgProvider.ts) is the only thing that touches
+      Salesforce and the only thing tests mock. It is split by side effect:
+      OrgConnection (reads) has no write member, and OrgProvider has no
+      getWriteConnection, so a Tier 0 tool naming one is a compile error.
+    - defineTool (src/tools/runtime.ts) is the only place a tool response is built
+      and the only place the token budget is enforced, against the serialized envelope.
+    - BudgetedWriter (src/context/budget.ts) is the bound itself.
+
+  Non-negotiable: every response is budget-bounded; refuse rather than mislead
+  (RESULT_TOO_LARGE, never data: null); every failure names both the failure and the
+  fix; no tool handles credentials; no test touches a live org, the network or a real
+  timer; read-only by default and an unidentifiable org is treated as production.
+
+  TypeScript strict, no any, pure functions plus dependency injection, Conventional
+  Commits. Windows PowerShell: no && or ||, chain with ";". Run npm run format:write
+  before npm run check.
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
