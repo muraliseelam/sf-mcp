@@ -3,7 +3,7 @@
 An MCP server that lets an LLM agent work with a Salesforce org without handing it your
 credentials and without any single answer being able to fill its context window.
 
-> **Status: pre-release, not yet published.** The npm name is `sf-mcp-server` (the binary is
+> **Status: 0.1.0, published to npm as `sf-mcp-server` on 2026-09-12** (the binary is
 > `sf-mcp`). `npm run check` is green — 27 files, 800 tests — and every tool has been driven
 > against a real org over a real MCP handshake: [`docs/ORG-VALIDATION.md`](docs/ORG-VALIDATION.md)
 > is the transcript, [`docs/USER-TESTING.md`](docs/USER-TESTING.md) the four-persona,
@@ -55,8 +55,10 @@ Client config, the whole thing:
 { "mcpServers": { "salesforce": { "command": "npx", "args": ["-y", "sf-mcp-server"] } } }
 ```
 
-Until the first publish, install from a clone: `npm install && npm run build`, then point the
-client at `node dist/bin/sf-mcp.js`, or `sf plugins link .` for the plugin.
+From an empty directory on 2026-09-12, `npx -y sf-mcp-server@0.1.0 --help` fetched the
+published package and printed the usage; the registry's tarball shasum matched a local
+`npm pack` byte for byte. To work from a clone instead: `npm install && npm run build`, then
+point the client at `node dist/bin/sf-mcp.js`, or `sf plugins link .` for the plugin.
 
 ## 60-second quickstart
 
@@ -377,8 +379,8 @@ check rather than trust.
 
 ## Limitations and known gaps
 
-**Not yet published.** The name `sf-mcp-server` was free on npm on 2026-09-11 and is not
-reserved. Until the first publish, install from a clone.
+**First release.** 0.1.0 is the first version on npm, published 2026-09-12 by hand; releases
+are not yet automated (`openspec/changes/publish-release`).
 
 **Run against one scratch org and two Dev Hubs, by its author.** Every tool, both transports
 and the `sf` plugin path have been driven against a real org, and the transcript is in
