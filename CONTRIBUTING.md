@@ -7,7 +7,7 @@ npm install
 npm run check    # lint + format + typecheck + test + build — this is what CI runs
 ```
 
-Node 20.11 or later. `npm run build` emits `dist/`; `node dist/bin/sf-mcp.js --help` is the
+Node 22 (the current LTS) to run the test suite: vitest 5 needs `styleText` from `node:util`, which Node added in 20.12. The built server itself runs on Node 20.11 or later, and CI proves that floor separately. `npm run build` emits `dist/`; `node dist/bin/sf-mcp.js --help` is the
 quickest way to confirm a change did not break the entry point.
 
 ## Where code goes

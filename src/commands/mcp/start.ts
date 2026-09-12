@@ -107,7 +107,10 @@ export default class McpStart extends SfCommand<void> {
 
     // Shared provider, one server per HTTP session. See `transports/http.ts`.
     const createMcpServer = (): McpServer =>
-      buildServer({ orgProvider: provider, writeProvider: provider, telemetry }, config).server;
+      buildServer(
+        { orgProvider: provider, writeProvider: provider, telemetry, version: this.config.version },
+        config,
+      ).server;
 
     await connectTransport({
       server: createMcpServer(),

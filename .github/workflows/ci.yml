@@ -13,15 +13,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The gate, on the current LTS. Vitest 5 imports `styleText` from `node:util`,
+  # which Node added in 20.12, so the test runner itself cannot start on the
+  # package's runtime floor of 20.11. Every push from 2026-09-07 to 2026-09-12
+  # failed here for that reason alone, with zero tests run. The floor is
+  # covered by the second job.
   check:
-    name: lint · typecheck · test · build
+    name: lint · typecheck · test · build (Node 22)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20.11'
+          node-version: '22'
           cache: npm
 
       - run: npm ci
@@ -48,3 +53,32 @@ jobs:
       # cannot start is a green CI run and a broken release.
       - name: Smoke-test the built entry point
         run: node dist/bin/sf-mcp.js --help
+
+  # The runtime floor `engines.node` promises. No dev tooling runs here — only
+  # what a user's machine runs: the built server, started, answering an MCP
+  # initialize on stdio with no org configured.
+  runtime-floor:
+    name: built server starts on Node 20.11
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.11'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Help text
+        run: node dist/bin/sf-mcp.js --help
+
+      - name: MCP initialize over stdio
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            | timeout 30 node dist/bin/sf-mcp.js > init.out || true
+          grep -q '"serverInfo"' init.out
+          grep -q '"instructions"' init.out
