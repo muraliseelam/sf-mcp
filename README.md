@@ -47,8 +47,9 @@ sf plugins install sf-mcp-server
 sf mcp start
 ```
 
-Requires Node ≥ 20.11 and an org the Salesforce CLI can already resolve — check with `sf org
-list`. If the CLI cannot reach your org, neither can this: it implements no login of its own.
+Requires Node ≥ 22.19 (jsforce's HTTP client, undici 8, runs on nothing older — 0.1.0 and
+0.1.1 claimed 20.11 and were wrong) and an org the Salesforce CLI can already resolve — check
+with `sf org list`. If the CLI cannot reach your org, neither can this: it implements no login of its own.
 
 On Windows, 0.1.0 did not start when an MCP client spawned `npx -y sf-mcp-server`: npm could
 not run a package whose only bin was named differently from the package. 0.1.1 adds a bin

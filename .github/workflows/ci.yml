@@ -13,11 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The gate, on the current LTS. Vitest 5 imports `styleText` from `node:util`,
-  # which Node added in 20.12, so the test runner itself cannot start on the
-  # package's runtime floor of 20.11. Every push from 2026-09-07 to 2026-09-12
-  # failed here for that reason alone, with zero tests run. The floor is
-  # covered by the second job.
+  # The gate, on the current LTS. Every push from 2026-09-07 to 2026-09-12 failed
+  # here with zero tests run: the job pinned Node 20.11, and vitest 5 imports
+  # `styleText` from `node:util`, which Node added in 20.12. The runtime floor
+  # is covered by the second job.
   check:
     name: lint · typecheck · test · build (Node 22)
     runs-on: ubuntu-latest
@@ -54,18 +53,21 @@ jobs:
       - name: Smoke-test the built entry point
         run: node dist/bin/sf-mcp.js --help
 
-  # The runtime floor `engines.node` promises. No dev tooling runs here — only
-  # what a user's machine runs: the built server, started, answering an MCP
-  # initialize on stdio with no org configured.
+  # The runtime floor `engines.node` promises, exactly. No dev tooling runs
+  # here — only what a user's machine runs: the built server, started, answering
+  # an MCP initialize on stdio with no org configured. The floor is 22.19.0
+  # because jsforce 3.10 depends on undici 8, whose own `engines` says so; on
+  # 20.11 the built server died at startup with "markAsUncloneable is not a
+  # function" the first time this job ran.
   runtime-floor:
-    name: built server starts on Node 20.11
+    name: built server starts on Node 22.19.0
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20.11'
+          node-version: '22.19.0'
           cache: npm
 
       - run: npm ci
