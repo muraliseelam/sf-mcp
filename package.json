@@ -1,6 +1,6 @@
 {
   "name": "sf-mcp-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server exposing a Salesforce org to any MCP client, with hard context bounds on every response and zero credential handling of its own.",
   "license": "MIT",
   "type": "module",
@@ -25,7 +25,8 @@
     }
   },
   "bin": {
-    "sf-mcp": "./dist/bin/sf-mcp.js"
+    "sf-mcp": "./dist/bin/sf-mcp.js",
+    "sf-mcp-server": "./dist/bin/sf-mcp.js"
   },
   "files": [
     "dist"

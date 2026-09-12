@@ -3,11 +3,12 @@
 An MCP server that lets an LLM agent work with a Salesforce org without handing it your
 credentials and without any single answer being able to fill its context window.
 
-> **Status: 0.1.0, published to npm as `sf-mcp-server` on 2026-09-12** (the binary is
+> **Status: 0.1.1, published to npm as `sf-mcp-server`** (binaries `sf-mcp-server` and
 > `sf-mcp`). `npm run check` is green — 27 files, 800 tests — and every tool has been driven
 > against a real org over a real MCP handshake: [`docs/ORG-VALIDATION.md`](docs/ORG-VALIDATION.md)
 > is the transcript, [`docs/USER-TESTING.md`](docs/USER-TESTING.md) the four-persona,
-> four-round bug hunt and its thirteen findings. Read
+> four-round bug hunt, the twenty-developer round against the published 0.1.0, and their
+> seventeen findings. Read
 > [Limitations](#limitations-and-known-gaps) before depending on it.
 
 ## The problem
@@ -49,6 +50,10 @@ sf mcp start
 Requires Node ≥ 20.11 and an org the Salesforce CLI can already resolve — check with `sf org
 list`. If the CLI cannot reach your org, neither can this: it implements no login of its own.
 
+On Windows, 0.1.0 did not start when an MCP client spawned `npx -y sf-mcp-server`: npm could
+not run a package whose only bin was named differently from the package. 0.1.1 adds a bin
+named `sf-mcp-server`, and the install block above is what was verified.
+
 Client config, the whole thing:
 
 ```json
@@ -80,7 +85,10 @@ Every list is one bounded page (~6000 tokens); narrow your filter before you pag
 
 Ask it _"how many accounts are in California?"_ and a model that has read that writes `SELECT
 COUNT() FROM Account WHERE BillingState = :state` rather than paging 50,000 rows — and gets
-`"count": 12500` back, in 305 bytes. Ask it _"what fields does Account have?"_ and it gets a
+`"count": 12500` back, in 305 bytes. Ask _"how many were created this year, by state?"_ and
+`WHERE CreatedDate > :since GROUP BY BillingState` with `binds: { "since":
+"2026-01-01T00:00:00Z" }` returns three rows: an ISO-8601 bind is written as a SOQL date
+literal, which is what the org requires. Ask it _"what fields does Account have?"_ and it gets a
 ranked shape, not a schema dump — plus a hint naming `fieldFilter` as the cheaper next step.
 
 Every answer has this shape, and `meta` is not optional. This one is the first page of a

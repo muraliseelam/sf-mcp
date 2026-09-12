@@ -13,7 +13,7 @@
 ## 3. Artifact audit
 
 - [ ] 3.1 Write a committed packaging check that reads `npm pack --dry-run --json`, enforces the `files` allowlist and a deny pattern for test, fixture, bench, probe, `.env` and scratch-org files; verify it fails when a denied path is planted
-- [ ] 3.2 Assert the `VERSION` constant in `src/bin/sf-mcp.ts` matches `package.json`; verify the check fails when they are made to differ
+- [x] 3.2 Assert the `VERSION` constant in `src/bin/sf-mcp.ts` matches `package.json`; verify the check fails when they are made to differ
 - [x] 3.3 Resolve the stale `messages` entry in `files`; verify the packed file list contains no path that does not exist
 - [ ] 3.4 Search the repository for any publication credential; verify none is present in any file or workflow
 

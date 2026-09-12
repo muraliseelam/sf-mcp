@@ -11,7 +11,8 @@ import { z } from 'zod';
 
 import { parseCursor, type MetadataCursorState } from '../context/cursor.js';
 import { SafetyTier } from '../safety/tiers.js';
-import { filterComponents, type ComponentSummary } from '../salesforce/metadata.js';
+import { SfMcpError } from '../errors.js';
+import { filterComponents, parseTimestamp, type ComponentSummary } from '../salesforce/metadata.js';
 import type { ToolDefinition } from '../server/registry.js';
 import {
   cursorFor,
@@ -69,6 +70,12 @@ export function listMetadataTool(ctx: ToolContext): ToolDefinition {
     description: DESCRIPTION,
     schema,
     async body({ args, org }) {
+      // Before any org call: a filter that cannot be read must not become no
+      // filter. Seen in the real-org personas: modifiedSince "yesterday" listed
+      // every component as though it matched. The pure filter stays lenient
+      // (a date the org itself failed to report keeps the component); the
+      // caller's own argument is checked here.
+      assertTimestamp(args.modifiedSince);
       const load = await loadListings(ctx, org, args.types);
       const all = flattenListings(load, args.types);
       const matching = filterComponents(all, {
@@ -151,4 +158,14 @@ function readCursor(args: { cursor?: string | undefined }, orgId18: string, now:
     now,
   });
   return Math.max(0, state.itemIndex);
+}
+
+/** @throws SfMcpError `INVALID_ARGUMENT` for a modifiedSince that is not a timestamp. */
+function assertTimestamp(modifiedSince: string | undefined): void {
+  if (modifiedSince === undefined || parseTimestamp(modifiedSince) !== null) return;
+  throw new SfMcpError(
+    'INVALID_ARGUMENT',
+    `modifiedSince "${modifiedSince}" is not an ISO-8601 timestamp, so it cannot be used as a filter. It was refused rather than ignored, because ignoring it would list every component as though it matched.`,
+    'Pass modifiedSince as an ISO-8601 timestamp, for example 2026-01-31T00:00:00Z, or drop it.',
+  );
 }

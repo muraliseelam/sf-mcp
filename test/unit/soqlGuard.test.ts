@@ -209,6 +209,26 @@ describe('binds (row 11)', () => {
     expect(result.query).toBe("SELECT Id FROM Account WHERE Id IN ('001a', '001b')");
   });
 
+  it('writes an ISO-8601 date or datetime bind bare, as the org requires (real-org finding)', () => {
+    const result = guardSoql({
+      soql: 'SELECT Id FROM Account WHERE CreatedDate > :since AND CloseDate = :day',
+      binds: { since: '2026-01-01T00:00:00Z', day: '2026-09-12' },
+    });
+
+    expect(result.query).toBe(
+      'SELECT Id FROM Account WHERE CreatedDate > 2026-01-01T00:00:00Z AND CloseDate = 2026-09-12',
+    );
+    expect(formatBindValue('x', '2026-01-01T00:00:00.123+05:30')).toBe(
+      '2026-01-01T00:00:00.123+05:30',
+    );
+  });
+
+  it('still quotes a string that merely starts like a date', () => {
+    expect(formatBindValue('x', '2026-01-01 report')).toBe("'2026-01-01 report'");
+    expect(formatBindValue('x', "2026-01-01' OR 1=1")).toBe("'2026-01-01\\' OR 1=1'");
+    expect(formatBindValue('x', '2026-1-1')).toBe("'2026-1-1'");
+  });
+
   it('substitutes several binds without corrupting earlier offsets', () => {
     const result = guardSoql({
       soql: 'SELECT Id FROM Account WHERE Name = :name AND Type = :type AND Rating = :name',

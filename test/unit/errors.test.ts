@@ -192,12 +192,22 @@ describe('classifyOrgError', () => {
   });
 
   it('turns a malformed request into INVALID_ARGUMENT that says to fix the argument', () => {
-    for (const code of ['INVALID_FIELD', 'MALFORMED_ID', 'MALFORMED_QUERY', 'JSON_PARSER_ERROR']) {
+    for (const code of ['MALFORMED_ID', 'MALFORMED_QUERY', 'JSON_PARSER_ERROR']) {
       const classified = classifyOrgError(orgError(code, 'detail'));
       expect(classified.code).toBe('INVALID_ARGUMENT');
       expect(classified.message).toContain(code);
       expect(classified.remediation).toContain('Fix the argument');
     }
+  });
+
+  it('mentions field-level security for INVALID_FIELD, since "no such column" also means "no access"', () => {
+    const classified = classifyOrgError(
+      orgError('INVALID_FIELD', "No such column 'Ext_Id__c' on entity 'Account'."),
+    );
+
+    expect(classified.code).toBe('INVALID_ARGUMENT');
+    expect(classified.remediation).toContain('field-level security');
+    expect(classified.remediation).toContain('describe_object');
   });
 
   it('keeps a permission refusal as UPSTREAM_ERROR but says it is about the user, not the org', () => {
