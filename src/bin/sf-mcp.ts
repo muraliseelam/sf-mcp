@@ -19,7 +19,7 @@ import { createTelemetry } from '../telemetry/telemetry.js';
 import { connectTransport } from '../transports/index.js';
 
 /** Kept in step with package.json by the release process. */
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 
 const HELP = `sf-mcp — Salesforce MCP server
 
@@ -71,7 +71,13 @@ async function main(): Promise<void> {
   // provider owns the connection to the org, which every session is entitled to
   // reuse, while a server owns a transport, which is per-session.
   const createMcpServer = (): McpServer =>
-    buildServer({ orgProvider: provider, writeProvider: provider, telemetry }, config).server;
+    // `version` is what every client shows as the server's version. Without
+    // it, `buildServer` fell back to a constant of its own, and 0.1.1 announced
+    // itself as 0.1.0 (twenty-developer round, finding 18).
+    buildServer(
+      { orgProvider: provider, writeProvider: provider, telemetry, version: VERSION },
+      config,
+    ).server;
 
   const transport = await connectTransport({
     server: createMcpServer(),

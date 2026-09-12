@@ -22,4 +22,17 @@ describe('the announced version', () => {
 
     expect(declared).toBe(pkg.version);
   });
+
+  it('is passed into buildServer by both front doors, so clients see it', () => {
+    // 0.1.1 announced itself as 0.1.0: the binary declared VERSION and never
+    // handed it to the server, which fell back to its own default.
+    const bin = readFileSync(new URL('../../src/bin/sf-mcp.ts', import.meta.url), 'utf8');
+    const plugin = readFileSync(
+      new URL('../../src/commands/mcp/start.ts', import.meta.url),
+      'utf8',
+    );
+
+    expect(bin).toMatch(/buildServer\(\s*\{[^}]*version: VERSION/);
+    expect(plugin).toMatch(/buildServer\(\s*\{[^}]*version: this\.config\.version/);
+  });
 });
