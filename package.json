@@ -1,5 +1,5 @@
 {
-  "name": "sf-mcp",
+  "name": "sf-mcp-server",
   "version": "0.1.0",
   "description": "MCP server exposing a Salesforce org to any MCP client, with hard context bounds on every response and zero credential handling of its own.",
   "license": "MIT",
@@ -28,9 +28,7 @@
     "sf-mcp": "./dist/bin/sf-mcp.js"
   },
   "files": [
-    "dist",
-    "oclif.manifest.json",
-    "messages"
+    "dist"
   ],
   "scripts": {
     "build": "tsup",
@@ -75,5 +73,16 @@
         "description": "Run the Salesforce MCP server for use by an MCP client."
       }
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muraliseelam/sf-mcp.git"
+  },
+  "homepage": "https://github.com/muraliseelam/sf-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/muraliseelam/sf-mcp/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -8,6 +8,23 @@ export default [
   },
   js.configs.recommended,
   {
+    // The real-org probe scripts: plain ESM run with node, outside the TypeScript
+    // project. They are not tests and are not shipped (`files` in package.json).
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      sourceType: 'module',
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        fetch: 'readonly',
+        URL: 'readonly',
+        Buffer: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+      },
+    },
+  },
+  {
     files: ['**/*.ts'],
     languageOptions: {
       parser: tsParser,
@@ -40,7 +57,7 @@ export default [
     rules: {
       ...tsPlugin.configs['recommended-type-checked'].rules,
 
-      // CLAUDE.md non-negotiables, enforced rather than reviewed by hand.
+      // Project non-negotiables (openspec/project.md), enforced rather than reviewed by hand.
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unnecessary-condition': 'error',
       '@typescript-eslint/no-unnecessary-type-assertion': 'error',

@@ -1,8 +1,8 @@
 ## 1. Naming
 
-- [ ] 1.1 Rename the package to `@muraliseelam/sf-mcp` in `package.json` and add `publishConfig.access: public`; verify `npm pkg get name publishConfig` reports both
-- [ ] 1.2 Update the README install block and the `sf plugins install` instructions to the scoped name; verify no occurrence of the unscoped name remains outside the changelog history
-- [ ] 1.3 Confirm the `oclif` block ships from the same package and points at the built commands; verify `npm pack --dry-run` includes the command directory
+- [x] 1.1 ~~Rename the package to `@muraliseelam/sf-mcp`~~ Renamed to **`sf-mcp-server`** (unscoped: `npm org ls muraliseelam` returns 403 for this login, so that scope is not available; `npm view sf-mcp-server` returned E404 on 2026-09-11) and added `publishConfig.access: public`; `npm pkg get name publishConfig` reports both
+- [x] 1.2 Update the README install block and the `sf plugins install` instructions to the scoped name; verify no occurrence of the unscoped name remains outside the changelog history
+- [x] 1.3 Confirm the `oclif` block ships from the same package and points at the built commands; verify `npm pack --dry-run` includes the command directory
 
 ## 2. Release configuration
 
@@ -14,11 +14,19 @@
 
 - [ ] 3.1 Write a committed packaging check that reads `npm pack --dry-run --json`, enforces the `files` allowlist and a deny pattern for test, fixture, bench, probe, `.env` and scratch-org files; verify it fails when a denied path is planted
 - [ ] 3.2 Assert the `VERSION` constant in `src/bin/sf-mcp.ts` matches `package.json`; verify the check fails when they are made to differ
-- [ ] 3.3 Resolve the stale `messages` entry in `files`; verify the packed file list contains no path that does not exist
+- [x] 3.3 Resolve the stale `messages` entry in `files`; verify the packed file list contains no path that does not exist
 - [ ] 3.4 Search the repository for any publication credential; verify none is present in any file or workflow
 
 ## 4. Finish
 
 - [ ] 4.1 Run `npm run format:write` then `npm run check` and report the actual test count
 - [ ] 4.2 Run `npm publish --dry-run` and record the exact file list it reports; verify it contains only built output and metadata
-- [ ] 4.3 Confirm nothing was published, no release created and no tag pushed
+- [x] 4.3 Confirm nothing was published, no release created and no tag pushed
+
+## Progress (2026-09-12)
+
+1.1–1.3, 3.3 and 4.3 are done in the working tree. `npm pack --dry-run` lists `dist/`,
+`README.md`, `LICENSE` and `package.json` only (`messages` removed from `files`;
+`oclif.manifest.json` is generated on install). Not done: semantic-release configuration
+(2.x), the committed packaging check (3.1), the VERSION assertion (3.2), the credential
+search (3.4). Nothing has been published, tagged or released.
