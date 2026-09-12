@@ -23,7 +23,9 @@ function flag(name) {
 }
 
 const serverPath = fileURLToPath(new URL('../dist/bin/sf-mcp.js', import.meta.url));
-const serverArgs = [serverPath, '--target-org', org, ...extra];
+const serverArgs = args.includes('--no-org')
+  ? [serverPath, ...extra]
+  : [serverPath, '--target-org', org, ...extra];
 if (budget) serverArgs.push('--max-response-tokens', budget);
 
 const TOKEN = /00D[A-Za-z0-9]{12,15}![A-Za-z0-9._+-]+/g;
@@ -32,17 +34,32 @@ function scrub(text) {
 }
 
 const viaSf = args.includes('--via-sf');
+// --via-npx <spec>: run the published package instead of the clone, e.g.
+// --via-npx sf-mcp-server@0.1.0. This is how a user gets it.
+const viaNpx = flag('--via-npx');
 const transport = new StdioClientTransport(
   viaSf
-    ? { command: 'cmd', args: ['/c', 'sf', 'mcp', 'start', ...serverArgs.slice(1)], stderr: 'pipe' }
-    : { command: 'node', args: serverArgs, stderr: 'pipe' },
+    ? { command: 'sf', args: ['mcp', 'start', ...serverArgs.slice(1)], stderr: 'pipe' }
+    : viaNpx !== undefined
+      ? {
+          command: 'npx',
+          args: ['-y', viaNpx, ...serverArgs.slice(1)],
+          stderr: 'pipe',
+        }
+      : { command: 'node', args: serverArgs, stderr: 'pipe' },
 );
 const client = new Client({ name: 'probe', version: '0.0.0' });
 const stderrChunks = [];
 transport.stderr?.on('data', (chunk) => stderrChunks.push(String(chunk)));
 
 const startedAt = Date.now();
-await client.connect(transport);
+try {
+  await client.connect(transport);
+} catch (error) {
+  console.log(`# connect failed: ${String(error?.message ?? error).slice(0, 200)}`);
+  console.log(scrub(stderrChunks.join('')).trim());
+  process.exit(1);
+}
 console.log(`# server: node ${serverArgs.slice(1).join(' ')}`);
 console.log(`# handshake ok in ${Date.now() - startedAt} ms`);
 console.log(`# serverVersion: ${JSON.stringify(client.getServerVersion())}`);

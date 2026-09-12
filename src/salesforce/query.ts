@@ -191,7 +191,29 @@ function rowTooLarge(rowNumber: number): SfMcpError {
  */
 export function stripAttributes(record: unknown): Record<string, unknown> {
   if (typeof record !== 'object' || record === null) return {};
-  const rest = { ...(record as Record<string, unknown>) };
-  delete rest['attributes'];
-  return rest;
+  return stripDeep(record as Record<string, unknown>);
+}
+
+/**
+ * `attributes` appears on every record the REST API returns, including the
+ * parent object of a relationship field (`Owner.attributes`) and each row of a
+ * subquery (`Contacts.records[n].attributes`). Seen against a real org: a
+ * three-row query with `Owner.Name` carried three `{type, url}` objects the
+ * model has no use for. Removed at every depth; the shape is otherwise kept.
+ */
+function stripDeep(record: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (key === 'attributes') continue;
+    out[key] = stripValue(value);
+  }
+  return out;
+}
+
+function stripValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripValue);
+  if (typeof value === 'object' && value !== null) {
+    return stripDeep(value as Record<string, unknown>);
+  }
+  return value;
 }

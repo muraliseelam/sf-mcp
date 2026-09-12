@@ -238,7 +238,13 @@ export function classifyOrgError(cause: unknown): OrgErrorClassification {
       code: 'INVALID_ARGUMENT',
       message: `The org rejected the request as malformed (${code}): ${detail}`,
       remediation:
-        'Fix the argument the org named and call again. describe_object gives the API name and type of every field; record ids are 15 or 18 characters.',
+        code === 'INVALID_FIELD'
+          ? // The org says "No such column" for a field that exists but that
+            // this user has no field-level security on — seen with a freshly
+            // deployed custom field. A model told only "fix the name" would
+            // loop on a name that is right.
+            'Check the field API name with describe_object. If the field exists, the authenticated user may lack field-level security on it: grant it through a profile or permission set. Record ids are 15 or 18 characters.'
+          : 'Fix the argument the org named and call again. describe_object gives the API name and type of every field; record ids are 15 or 18 characters.',
     };
   }
   if (code !== undefined && ORG_ACCESS_CODES.has(code)) {

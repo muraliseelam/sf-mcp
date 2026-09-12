@@ -61,7 +61,7 @@ const schema = {
     )
     .optional()
     .describe(
-      'Values for the :name placeholders in `soql`. An array becomes an IN list. Every placeholder must have a bind and every bind must have a placeholder, or the query is rejected without partial substitution.',
+      'Values for the :name placeholders in `soql`. An array becomes an IN list. A string that is exactly an ISO-8601 date (2026-01-01) or datetime (2026-01-01T00:00:00Z) is written as a SOQL date literal, unquoted, which is what a date or datetime field requires; every other string is quoted. Every placeholder must have a bind and every bind must have a placeholder, or the query is rejected without partial substitution.',
     ),
   maxRows: z
     .number()

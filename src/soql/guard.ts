@@ -270,6 +270,17 @@ function substituteBinds(soql: string, tokens: readonly Token[], binds: Binds): 
  * why every branch is explicit and the default is a rejection rather than a
  * `String(value)`.
  */
+/**
+ * A SOQL date or datetime literal: `2026-01-01` or `2026-01-01T00:00:00Z` (with
+ * optional fraction and a `Z` or `±hh:mm` offset). The org refuses these in
+ * quotes — "value of filter criterion for field 'CreatedDate' must be of type
+ * dateTime and should not be enclosed in quotes", verbatim from a real org — so
+ * a bind that is exactly one of these is written bare. The pattern admits only
+ * digits and the literal's own punctuation, so nothing written bare can carry
+ * SOQL syntax.
+ */
+const SOQL_DATE_LITERAL = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2}))?$/;
+
 export function formatBindValue(name: string, value: BindValue | undefined): string {
   if (value === null) return 'NULL';
 
@@ -287,6 +298,7 @@ export function formatBindValue(name: string, value: BindValue | undefined): str
       return String(value);
 
     case 'string':
+      if (SOQL_DATE_LITERAL.test(value)) return value;
       return `'${escapeSoqlString(value)}'`;
 
     case 'object': {

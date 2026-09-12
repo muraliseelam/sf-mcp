@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { estimateTokensOfJson } from '../../src/context/budget.js';
 import { V1_TOOL_NAMES } from '../../src/tools/index.js';
 import { MAX_HINT_CHARS } from '../../src/tools/runtime.js';
+import { stripAttributes } from '../../src/salesforce/query.js';
 import { isBareCount } from '../../src/tools/soqlQuery.js';
 import type { Envelope, TruncationNote } from '../../src/types.js';
 import {
@@ -722,3 +723,42 @@ function bigFlowXml(count: number): string {
   ${nodes}
 </Flow>`;
 }
+
+describe('stripAttributes (real-org finding)', () => {
+  it('removes attributes from relationship objects and subquery rows, not just the top level', () => {
+    const stripped = stripAttributes({
+      attributes: { type: 'Account', url: '/x' },
+      Id: '001',
+      Owner: { attributes: { type: 'User', url: '/u' }, Name: 'Sam' },
+      Contacts: {
+        totalSize: 1,
+        done: true,
+        records: [{ attributes: { type: 'Contact', url: '/c' }, Id: '003' }],
+      },
+      Empty: null,
+    });
+
+    expect(stripped).toEqual({
+      Id: '001',
+      Owner: { Name: 'Sam' },
+      Contacts: { totalSize: 1, done: true, records: [{ Id: '003' }] },
+      Empty: null,
+    });
+  });
+});
+
+describe('list_metadata modifiedSince (real-org finding)', () => {
+  it('refuses a modifiedSince that is not a timestamp, before any org call', async () => {
+    const h = harness();
+
+    const text = await h.callExpectingError('list_metadata', {
+      types: ['ApexClass'],
+      modifiedSince: 'yesterday',
+    });
+
+    expect(text).toMatch(/^INVALID_ARGUMENT: /);
+    expect(text).toContain('"yesterday"');
+    expect(text).toContain('2026-01-31T00:00:00Z');
+    expect(h.provider.apiCalls.listMetadata).toBe(0);
+  });
+});

@@ -19,7 +19,7 @@ import { createTelemetry } from '../telemetry/telemetry.js';
 import { connectTransport } from '../transports/index.js';
 
 /** Kept in step with package.json by the release process. */
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 
 const HELP = `sf-mcp — Salesforce MCP server
 
