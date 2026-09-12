@@ -1,0 +1,233 @@
+# Four-persona, four-round testing
+
+`sf-mcp` at the working tree of 2026-09-12, before its first publish. Four personas, each
+with a different purpose and a different way of using the server, took four rounds at it:
+find bugs, fix them, retest, widen. All four were driven by the author with scripts, against
+the real org described in [ORG-VALIDATION.md](ORG-VALIDATION.md) — they are four lenses, not
+four people, and this document says so rather than pretending otherwise.
+
+Every quoted output is pasted from a probe run. The findings table at the end states, per
+finding, whether it was fixed, where the fix is, and which test would now catch it.
+
+## The personas
+
+| Persona | Who                                   | Purpose                                                                  | How they use it                                                                   |
+| ------- | ------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| **A**   | First-time user, following the README | Get an agent talking to an org in an afternoon                           | Does exactly what the README says, in order, and stops when it does not work      |
+| **B**   | CI / platform engineer, headless      | Wire it into automation: exit codes, transports, `sf` plugin, no prompts | stdio and HTTP handshakes from scripts; bad flags; `sf mcp start`; forged headers |
+| **C**   | Skeptical admin of a large org        | Prove the context bound holds on real data before trusting an agent      | 50,001 rows, 505 components, budgets down to the minimum, paging, flows           |
+| **D**   | Security reviewer                     | Break the write path                                                     | Injection, traversal, replay, expiry, cross-org, production, Origin/Host, startup |
+
+## Round 1 — first contact
+
+The tree as found: nine Tier 0 tools and two Tier 1 tools shipped; the two Tier 2 tools and
+their gate existed as uncommitted work with no tests, and `npm run check` was red.
+
+**Persona A** could not get past the install block. `npx -y sf-mcp` fetches a package of that
+name that already exists on npm and belongs to someone else (`sf-mcp@1.3.2`, a different
+project that wraps the `sf` CLI). From a clone, `npm install && npm run build && node
+dist/bin/sf-mcp.js --help` worked. Connected to the scratch org, the first thing A read was:
+
+```
+Org: none resolved yet. The first tool call will resolve one, or tell you how to authenticate.
+```
+
+— with `--target-org sfmcp-val` on the command line. A reasonably asked "which org, then?"
+**Finding 3.** A's first query, `SELECT COUNT() FROM User`, came back as
+`{"records":[],"totalSize":7,"returnedSoFar":0}`, which A read as "no users". **Finding 5.**
+A's `describe_object` of a misspelled object was told to "check the org is reachable, then
+retry", and retried. **Finding 1.**
+
+**Persona B** completed a stdio handshake in 3,333 ms and got a clean `tools/list`. Every
+bad flag combination exited 2 with a two-line message; nothing prompted. B's
+`run_apex_tests` for a class that did not exist did not answer within the SDK client's
+60-second timeout — twice. **Finding 11.** B's `deploy_validate` with a `--project-dir` that
+was a POSIX-style path was told the org rejected a request that never reached the org:
+
+```
+UPSTREAM_ERROR: The org rejected or failed the request: C:\c\Users\…\force-app: File or folder not found
+Remediation: Check the org is reachable with `sf org display`, then retry. …
+```
+
+**Finding 7.** (The path was B's mistake; the message was the server's.)
+
+**Persona C** loaded 50,000 accounts through `execute_anonymous_apex` and asked for them
+all. 55 rows, 19,571 bytes, a cursor, and `withheld: 49946`. The next page was 54 rows for
+one API call. `list_metadata` over 505 components returned 144 and said so. C's
+`retrieve_metadata` wrote its files to `<cwd>/.sf-mcp/retrieved/…`, which was the repository
+checkout, and `git status` showed a new untracked directory of org content that nothing
+ignored. **Finding 4.** C's `explain_flow` of a Salesforce-shipped flow rendered all three
+steps as "unreachable from start" with "loops back" on every connector of a flow that has no
+loop. **Finding 9.**
+
+**Persona D** sent `DELETE FROM Account` and `… FOR UPDATE` through `soql_query`, a
+`../../../Windows/System32` `sourcePath`, a browser `Origin`, a forged `Host` (over a raw
+socket, because `fetch` drops the header), a tampered cursor, and `--allow-mutating` on its
+own. Every one was refused with the code the design names. D's upsert on a field the org does
+not have was told to retry against a reachable org. **Finding 6.** D could not confirm a
+Tier 2 plan against production because there was no production-classified org yet.
+
+Also in round 1, from the unit-test side while the Tier 2 tests were being written: a plan
+too large for the budget was refused by the runtime **after** a confirmation token had
+already been issued for it (**Finding 12**), and an execute-anonymous response that was an
+array reached the "did not say whether it compiled" branch as though it were a result object
+(**Finding 13**).
+
+Round 1 verdicts: A — would not adopt as-is (install block, three confusing answers). B —
+would adopt for read-only automation; would not schedule test runs until finding 11 is
+understood. C — would adopt: the bound held on real data. D — would adopt the read tier;
+wanted the write tier retested after fixes.
+
+## Round 2 — fixes and retest
+
+Fixed between rounds: findings 1, 2, 3, 4, 5, 6, 7, 8, 12, 13 (see the table). The Tier 2
+tools were completed with 138 tests of their own (`anonymousApex.test.ts`, `dml.test.ts`,
+`mutatingTools.test.ts`) and the gate went green: 27 files, 784 tests at that point.
+
+**A** re-read the first line:
+
+```
+Org: "sfmcp-val", as configured with --target-org. It has not been contacted yet, so whether it is production is decided on the first tool call.
+```
+
+`SELECT COUNT() FROM Account WHERE BillingState = :state` now answers `"count":12500`. The
+misspelled describe says:
+
+```
+NOT_FOUND: The org has no such thing (NOT_FOUND): The requested resource does not exist
+Remediation: Names are API names and are case-sensitive. describe_object lists an object and its fields, …
+```
+
+**B** went through the `sf` plugin path: `sf plugins link .` then `sf mcp start --help`
+listed every flag including `--allow-mutating`; a handshake through `sf mcp start` succeeded
+in 5,117 ms (the CLI's startup on top of the server's). Over HTTP, a foreign `Origin` got
+403, a forged `Host` got 403, a `GET /mcp` with no session got 400, and the SDK's streamable
+client completed a handshake in 22 ms and ran a query. B's missing-class test run now
+answered in 783 ms with `NOT_FOUND … Invalid ID or name: NoSuchTestClass` — and could not
+be made to hang again. Finding 11 stays open as "not reproduced".
+
+**C** ran the Tier 2 tools for real: an insert previewed as two `create` effects with no
+query issued, applied atomically, and returned both ids; an update previewed as
+`Name: "sf-mcp probe A" → "sf-mcp probe A (updated)"; Industry: null → "Technology"`; a
+type-violating update was refused by the org and reported as `applied: false` with the org's
+`JSON_PARSER_ERROR` and the submitted id; a delete read the describe, named each record by
+`Name` and listed the cascading child objects; the delete's token, presented again, was
+refused. C's `explain_flow` of the Salesforce-shipped flow now starts at the element named in
+`<startElementReference>` and marks nothing as a loop.
+
+**D** replayed a used token (refused in 2 ms, "already been used"), presented a token with
+different code (refused, and the original code could not use it afterwards either), and ran
+a compile failure and a runtime failure through to the org, which came back as
+`compiled:false` and `compiled:true, succeeded:false` respectively, with different
+`nextStep` text.
+
+Round 2 verdicts: A — would adopt from a clone; still cannot install from npm (the rename
+is applied in this tree and waits on the first publish). B — would adopt over stdio and HTTP.
+C — would adopt, including the write tier, for a sandbox. D — one more round on the gate.
+
+## Round 3 — the edges
+
+**A** tried the smallest budget the server allows, `--max-response-tokens 1000`: a wide query
+returned 2,552 bytes and a describe 2,908 bytes, both under it. `describe_object` with
+`fieldFilter: "Billing"` returned 9 of 59 fields.
+
+**B** asked `retrieve_metadata` for a class that does not exist and got `missing: [{…,
+"reason": "The org did not return this component."}]` with `isError: false` — a listing
+with a gap, not a failure, which is what a script wants. `deploy_validate` on a path that
+does not exist now says:
+
+```
+INVALID_ARGUMENT: A local path does not exist on the machine running this server: …\no-such-dir: File or folder not found
+Remediation: sourcePath is resolved on the machine running this server, inside --project-dir. …
+```
+
+B also caught one `org_limits` call against a Dev Hub that failed with a completely empty
+detail — `UPSTREAM_ERROR: The org rejected or failed the request: ` and nothing after the
+colon. The next call, and every one after, succeeded. **Finding 10.**
+
+**C** ran `diff_orgs` in presence mode between the scratch org and a Dev Hub (`ApexClass`,
+`Flow`): 3,138 bytes, every difference labelled by status. A `SELECT Id FROM Account` with
+`maxRows: 2000` filled the budget and stopped with a cursor rather than the row cap.
+
+**D** waited. A plan previewed at 05:37:04Z with `expiresAt` 05:42:04Z was confirmed at
+05:42:25Z:
+
+```
+CONFIRMATION_EXPIRED: This confirmation expired at 2026-09-12T05:42:04.696Z. Plans are valid for 5 minutes, … Nothing has been executed.
+```
+
+Then D found a production-classified org (the `orgfarm-dev` Dev Hub reports
+`isProduction: true`) and pointed all three write tools at it with `--allow-write
+--allow-mutating` and without `--allow-production-write`:
+
+```
+PRODUCTION_WRITE_NOT_ALLOWED: Refusing to write to "orgfarm-dev" (…): this org is production, and the server was started without --allow-production-write.
+```
+
+— from `execute_anonymous_apex`, `dml_records` and `deploy_validate` alike, each in under
+500 ms, before any of them opened a write connection. A read against the same org worked.
+Finally D previewed a plan against the scratch org and presented it against a different,
+non-production org:
+
+```
+CONFIRMATION_MISMATCH: This confirmation was issued for org "sfmcp-val" (…) but was presented against "pbo" (…). A plan approved for one org is never valid for another. Nothing has been executed.
+```
+
+and the token was spent by the attempt.
+
+Round 3 verdicts: A, B, C, D — would adopt. D's remaining reservation is the one the README
+states: HTTP mode has no authentication of its own.
+
+## Round 4 — regression
+
+Every scenario from rounds 1 to 3 was rerun in one batch against the same org after the last
+code change, with the gate green at 27 files and 800 tests, coverage 95.62% statements /
+89.92% branches / 95.44% functions / 96.97% lines:
+
+| Scenario                                          | Result                                                                                 |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| stdio handshake, default and both write flags     | 9 and 13 tools; instructions name the configured org                                   |
+| six Tier 0 reads                                  | all `isError: false`, every body under 19,601 bytes                                    |
+| six hostile reads                                 | all refused with `SOQL_REJECTED`, `NOT_FOUND`, `ORG_NOT_FOUND`, `INVALID_ARGUMENT`     |
+| 50,001-row walk, two pages                        | 55 then 54 rows, 19,571 and 19,467 bytes, one API call each                            |
+| bare `COUNT()`                                    | `count` present                                                                        |
+| `explain_flow`, both flows                        | all steps reachable, no false loops                                                    |
+| anonymous Apex: preview, confirm, replay          | executed once; replay refused in 2 ms                                                  |
+| anonymous Apex compile failure                    | `compiled: false`, nothing ran                                                         |
+| DML lifecycle, ten calls                          | insert, update, refused update, refused upsert, delete, refused replay — as in round 2 |
+| `run_apex_tests`, real class, waited              | 3 methods, 1 failure first, 2,172 ms                                                   |
+| `run_apex_tests`, missing class                   | `NOT_FOUND` in 638 ms                                                                  |
+| `deploy_validate`, inside and outside the project | `Succeeded` / `PATH_OUTSIDE_PROJECT`                                                   |
+| `--allow-mutating` alone                          | server exits 2 before the handshake                                                    |
+| `sf mcp start` handshake                          | same instructions and tool list as the binary                                          |
+| HTTP: Origin, Host (raw), sessionless GET, SDK    | 403, 403, 400, handshake ok                                                            |
+
+Nothing regressed. Finding 11 did not recur in this round either.
+
+## Findings
+
+| #   | Found by | Finding                                                                                                                 | Severity                                           | Fixed | Where                                                                              | Test that now catches it                                                                              |
+| --- | -------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 1   | A        | Unknown object in `describe_object` rendered as `UPSTREAM_ERROR` telling the model to retry                             | High — sends a model in circles                    | Yes   | `classifyOrgError` in `src/errors.ts`; `toSfMcpError` uses it                      | `errors.test.ts` "classifyOrgError"; `mutatingTools.test.ts` "renders an unknown object as NOT_FOUND" |
+| 2   | D        | Malformed deploy id rendered the same way; the SOAP path carries the code as `sf:MALFORMED_ID` or only in the message   | Medium                                             | Yes   | `bareCode`, message-prefix rule in `src/errors.ts`                                 | `errors.test.ts` prefix and `sf:` cases                                                               |
+| 3   | A        | Instructions said "none resolved yet" when `--target-org` named an org                                                  | Medium — first thing a model reads                 | Yes   | `ConfiguredOrg` in `src/server/instructions.ts`; wired in `createServer.ts`        | `registry.test.ts` "names a configured org"; `server.test.ts` "names the --target-org alias"          |
+| 4   | C        | `retrieve_metadata` wrote org content under `<project-dir>/.sf-mcp/`, which was not gitignored                          | High — org content one `git add .` from a commit   | Yes   | `.gitignore`; documented in README                                                 | none (repository hygiene); the location is documented                                                 |
+| 5   | A        | Bare `SELECT COUNT()` came back as zero records and a `totalSize`, which reads as "no rows"                             | Medium                                             | Yes   | `isBareCount` in `src/tools/soqlQuery.ts` adds `count`                             | `tools.test.ts` "soql_query COUNT()"                                                                  |
+| 6   | D        | Upsert on a field the org lacks rendered as "retry"                                                                     | Medium (same root as 1)                            | Yes   | as 1                                                                               | `mutatingTools.test.ts` "renders a field the org does not have as INVALID_ARGUMENT"                   |
+| 7   | B        | A missing local `sourcePath` rendered as "the org rejected the request"                                                 | Medium — wrong place to look                       | Yes   | `LOCAL_PATH_NOT_FOUND` pattern in `src/errors.ts`                                  | `errors.test.ts` "sends a missing local path to --project-dir"                                        |
+| 8   | B        | Missing test class rendered as "retry"                                                                                  | Medium (same root as 1)                            | Yes   | as 1 (`INVALID_INPUT`)                                                             | `errors.test.ts` "Invalid ID or name"                                                                 |
+| 9   | C        | `explain_flow`: flows with `<startElementReference>` were all-unreachable, and any join was labelled a loop             | High — wrong explanation of a flow                 | Yes   | `src/flow/parse.ts` (`extractStartTarget`), `src/flow/explain.ts` (DFS back edges) | `flow.test.ts` "starts from <startElementReference>", "does not call a join a loop"                   |
+| 10  | B        | An error with an empty message rendered as `… failed the request: ` and nothing                                         | Low                                                | Yes   | `classifyOrgError` fallback detail                                                 | `errors.test.ts` "never renders an empty detail"                                                      |
+| 11  | B        | `run_apex_tests` on a missing class did not answer within 60 s, twice, before any Apex existed; 783 ms every time after | Medium — an agent stuck; **cause not established** | No    | —                                                                                  | — (recorded in ORG-VALIDATION.md; the SDK client's own timeout is the current backstop)               |
+| 12  | tests    | A Tier 2 plan too large for the budget was issued a confirmation token before the runtime refused it                    | Low — the token was never delivered                | Yes   | `assertPlanFits` in `src/tools/writeRuntime.ts`                                    | `mutatingTools.test.ts` "refuses a plan that does not fit … nothing issued"                           |
+| 13  | tests    | An array-shaped execute-anonymous response was treated as a result object                                               | Low                                                | Yes   | `normalizeExecuteAnonymous` in `src/salesforce/anonymousApex.ts`                   | `anonymousApex.test.ts` "refuses a response that is not an object"                                    |
+| —   | A        | The README install block named an npm package that belongs to another project                                           | Blocking for publish                               | Yes   | package renamed `sf-mcp-server`; README, DESIGN §16 Q2                             | — (`npm view sf-mcp-server` returned 404 on 2026-09-11)                                               |
+
+Observations that are not bugs, recorded so nobody re-discovers them:
+
+- `sf plugins link .` prints "sf-mcp is a linked ESM module and cannot be auto-transpiled";
+  it is the CLI's standard notice for linked plugins and the built `dist/` is what runs.
+- `npm pack --dry-run` ships `dist/`, `README.md`, `LICENSE` and `package.json`, and nothing
+  else — no fixtures, no probe scripts, no org files. It does not ship `oclif.manifest.json`,
+  which the CLI regenerates on install.
+- A `fetch`-based forged-`Host` test is not a test; see ORG-VALIDATION.md.
