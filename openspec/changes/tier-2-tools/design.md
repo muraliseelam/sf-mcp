@@ -131,9 +131,10 @@ state, and one nobody has asked for.
 
 ### 7. Anonymous Apex: 10,000-character body, opt-in log tail
 
-The body cap follows from the plan containing the body verbatim: 10,000 characters is roughly
-2,950 tokens, which leaves room for the plan, the envelope and the effects inside the 6,000
-default budget. Anything larger is a class, and the description says to deploy it and use
+The body cap follows from the plan containing the body verbatim: at the estimator's 3.4 bytes
+per token, 10,000 ASCII characters count as 2,942 tokens, which leaves room for the plan, the
+envelope and the effects inside the 6,000 default budget. That is the estimator's figure, not a
+measured one. Anything larger is a class, and the description says to deploy it and use
 `deploy_validate`.
 
 The debug log is off by default because it is the single largest unbounded blob the org will

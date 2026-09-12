@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { estimateTokensOfJson } from '../../src/context/budget.js';
 import { V1_TOOL_NAMES } from '../../src/tools/index.js';
 import { MAX_HINT_CHARS } from '../../src/tools/runtime.js';
+import { isBareCount } from '../../src/tools/soqlQuery.js';
 import type { Envelope, TruncationNote } from '../../src/types.js';
 import {
   EXHAUSTED_LIMITS,
@@ -131,6 +132,36 @@ describe('soql_query', () => {
     // good row is still a useful answer.
     expect(envelope.data.records).toHaveLength(3);
     expect(envelope.data.records[1]).toEqual({ Id: '001' });
+  });
+});
+
+describe('soql_query COUNT() (first real-org run)', () => {
+  it('names the count for a bare COUNT(), which the org answers with zero rows', async () => {
+    const soql = 'SELECT COUNT() FROM Account WHERE BillingState = :state';
+    const h = harness({
+      queryResponses: {
+        [soql.replace(':state', "'CA'")]: { done: true, totalSize: 12_500, records: [] },
+      },
+    });
+
+    const envelope = await h.call<{ count?: number; totalSize: number; records: unknown[] }>(
+      'soql_query',
+      { soql, binds: { state: 'CA' } },
+    );
+
+    expect(envelope.data.count).toBe(12_500);
+    expect(envelope.data.totalSize).toBe(12_500);
+    expect(envelope.data.records).toEqual([]);
+    expect(envelope.meta.truncation).toBeNull();
+  });
+
+  it('leaves COUNT(Id) and grouped counts alone, since those return rows', () => {
+    expect(isBareCount('SELECT COUNT() FROM Account')).toBe(true);
+    expect(isBareCount('  select count ( ) from Account where x = 1')).toBe(true);
+    expect(isBareCount('SELECT COUNT(Id) FROM Account')).toBe(false);
+    expect(isBareCount('SELECT StageName, COUNT() FROM Opportunity GROUP BY StageName')).toBe(
+      false,
+    );
   });
 });
 

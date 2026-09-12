@@ -7,3 +7,6 @@ oclif.manifest.json
 .env.*
 *.log
 .DS_Store
+
+# Files retrieve_metadata writes (org content). Under --project-dir, never committed.
+.sf-mcp/

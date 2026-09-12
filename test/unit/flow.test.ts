@@ -13,7 +13,9 @@ import { explainFlow } from '../../src/flow/explain.js';
 import { parseFlow } from '../../src/flow/parse.js';
 import {
   DANGLING_CONNECTOR_FLOW,
+  DIAMOND_FLOW,
   DUPLICATE_NAME_FLOW,
+  LEGACY_START_FLOW,
   LOOP_FLOW,
   MALFORMED_FLOW,
   RECORD_TRIGGERED_FLOW,
@@ -143,6 +145,38 @@ describe('explainFlow', () => {
     expect(result.steps.filter((step) => step.name === 'Item_Loop')).toHaveLength(1);
     expect(applyDiscount.text).toContain(`loops back to step ${loop.step}`);
     expect(applyDiscount.transitions[0]!.isBackEdge).toBe(true);
+  });
+
+  it('starts from <startElementReference> when a flow predates <start> (first real-org run)', () => {
+    const result = explain(LEGACY_START_FLOW);
+
+    expect(result.steps.map((step) => step.name)).toEqual([
+      'Condition_Builder',
+      'Outcome_True',
+      'Outcome_False',
+    ]);
+    expect(result.unreachableCount).toBe(0);
+    expect(result.steps[0]!.text).toBe(
+      '1. [Decision] "Condition Builder" → MatchAll: step 2, default: step 3',
+    );
+    expect(result.steps[0]!.transitions.every((t) => !t.isBackEdge)).toBe(true);
+  });
+
+  it('does not call a join a loop: only an edge to an ancestor is a back edge', () => {
+    const result = explain(DIAMOND_FLOW);
+    const right = result.steps.find((step) => step.name === 'Right_Step')!;
+    const merge = result.steps.find((step) => step.name === 'Merge')!;
+
+    // Merge was numbered through the left branch, so it has a lower step than
+    // Right_Step. The edge from Right_Step to it is a join, not a loop.
+    expect(merge.step).toBeLessThan(right.step);
+    expect(right.transitions[0]).toEqual({
+      label: 'next',
+      targetStep: merge.step,
+      isBackEdge: false,
+    });
+    expect(right.text).not.toContain('loops back');
+    expect(right.text).toContain(`→ next: step ${merge.step}`);
   });
 
   it('labels an unhandled element rather than dropping it (row 16)', () => {

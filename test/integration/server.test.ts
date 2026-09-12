@@ -22,6 +22,7 @@ import {
   ALL_TOOL_NAMES,
   TIER_0_TOOL_NAMES,
   TIER_1_TOOL_NAMES,
+  TIER_2_TOOL_NAMES,
   V1_TOOL_NAMES,
 } from '../../src/tools/index.js';
 
@@ -174,6 +175,14 @@ describe('buildServer', () => {
     ]);
   });
 
+  it('names the --target-org alias in instructions without contacting it', () => {
+    const provider = fakeOrgProvider();
+    const built = buildServer({ orgProvider: provider }, config(['--target-org', 'uat']));
+
+    expect(built.instructions).toContain('Org: "uat", as configured with --target-org');
+    expect(provider.calls.getConnection).toBe(0);
+  });
+
   it('mints a process nonce when none is injected', () => {
     const first = buildServer({ orgProvider: fakeOrgProvider() }, config());
     const second = buildServer({ orgProvider: fakeOrgProvider() }, config());
@@ -181,15 +190,28 @@ describe('buildServer', () => {
     expect(first.processNonce).not.toBe(second.processNonce);
   });
 
-  it('registers the nine Tier 0 tools from the real catalog and withholds the two Tier 1 ones', () => {
+  it('registers the nine Tier 0 tools from the real catalog and withholds the four above', () => {
     const built = buildServer({ orgProvider: fakeOrgProvider() }, config());
 
     expect(built.registration.registered).toEqual([...TIER_0_TOOL_NAMES]);
-    expect(built.registration.withheld.map((tool) => tool.name)).toEqual([...TIER_1_TOOL_NAMES]);
+    expect(built.registration.withheld.map((tool) => tool.name)).toEqual([
+      ...TIER_1_TOOL_NAMES,
+      ...TIER_2_TOOL_NAMES,
+    ]);
   });
 
-  it('registers all eleven once --allow-write is passed', () => {
+  it('registers eleven under --allow-write and still withholds the two Tier 2 tools', () => {
     const built = buildServer({ orgProvider: fakeOrgProvider() }, config(['--allow-write']));
+
+    expect(built.registration.registered).toEqual([...TIER_0_TOOL_NAMES, ...TIER_1_TOOL_NAMES]);
+    expect(built.registration.withheld.map((tool) => tool.name)).toEqual([...TIER_2_TOOL_NAMES]);
+  });
+
+  it('registers all thirteen only under --allow-write --allow-mutating', () => {
+    const built = buildServer(
+      { orgProvider: fakeOrgProvider() },
+      config(['--allow-write', '--allow-mutating']),
+    );
 
     expect(built.registration.registered).toEqual([...ALL_TOOL_NAMES]);
     expect(built.registration.withheld).toEqual([]);
@@ -290,16 +312,42 @@ describe('the Tier 1 tools over a handshake', () => {
     await client.close();
   });
 
-  it('lists all eleven under --allow-write, each with a description and a schema', async () => {
+  it('lists eleven under --allow-write, each with a description and a schema', async () => {
     const { client } = await connectReal(['--allow-write']);
 
     const { tools } = await client.listTools();
 
-    expect(tools.map((tool) => tool.name).sort()).toEqual([...ALL_TOOL_NAMES].sort());
+    expect(tools.map((tool) => tool.name).sort()).toEqual(
+      [...TIER_0_TOOL_NAMES, ...TIER_1_TOOL_NAMES].sort(),
+    );
     for (const tool of tools) {
       expect(tool.description ?? '').not.toBe('');
       expect(tool.inputSchema).toBeDefined();
     }
+    await client.close();
+  });
+
+  it('lists all thirteen under --allow-write --allow-mutating, and each Tier 2 schema names the token', async () => {
+    const { client } = await connectReal(['--allow-write', '--allow-mutating']);
+
+    const { tools } = await client.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual([...ALL_TOOL_NAMES].sort());
+    for (const name of TIER_2_TOOL_NAMES) {
+      const tool = tools.find((candidate) => candidate.name === name);
+      expect(JSON.stringify(tool?.inputSchema)).toContain('confirmationToken');
+    }
+    await client.close();
+  });
+
+  it('instructions name both flags for the withheld Tier 2 tools', async () => {
+    const { client } = await connectReal(['--allow-write']);
+
+    const instructions = client.getInstructions() ?? '';
+
+    expect(instructions).toContain('dml_records');
+    expect(instructions).toContain('execute_anonymous_apex');
+    expect(instructions).toContain('--allow-write --allow-mutating');
     await client.close();
   });
 

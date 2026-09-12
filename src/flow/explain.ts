@@ -83,7 +83,7 @@ export function explainFlow(graph: FlowGraph, options: ExplainFlowOptions = {}):
     throw new RangeError(`maxSteps must be a positive whole number; received ${String(maxSteps)}.`);
   }
 
-  const order = traversalOrder(graph);
+  const { order, backEdges } = traversalOrder(graph);
   const stepByName = new Map<string, number>();
   order.forEach((name, index) => stepByName.set(name, index + 1));
 
@@ -94,7 +94,7 @@ export function explainFlow(graph: FlowGraph, options: ExplainFlowOptions = {}):
     if (emitted.length >= maxSteps) break;
     const node = graph.nodes.get(name);
     if (node === undefined) continue;
-    emitted.push(toStep(node, index + 1, stepByName, reachable.has(name)));
+    emitted.push(toStep(node, index + 1, stepByName, reachable.has(name), backEdges));
   }
 
   return {
@@ -112,10 +112,19 @@ export function explainFlow(graph: FlowGraph, options: ExplainFlowOptions = {}):
  *
  * Depth-first rather than breadth-first because it keeps a branch's steps
  * adjacent, which is how a reader follows a flow.
+ *
+ * The walk also decides which edges are **loops**. An edge is a back edge only
+ * when its target is an ancestor on the current path — the definition of a
+ * cycle. The earlier rule, "target step number is not greater than mine",
+ * called every join a loop: in a diamond (decision → A → merge, decision →
+ * B → merge) the edge from B to the merge points at a lower step number and is
+ * not a loop at all. Found in the first real-org run.
  */
-function traversalOrder(graph: FlowGraph): string[] {
+function traversalOrder(graph: FlowGraph): { order: string[]; backEdges: ReadonlySet<string> } {
   const visited = new Set<string>();
+  const onPath = new Set<string>();
   const order: string[] = [];
+  const backEdges = new Set<string>();
 
   const visit = (name: string): void => {
     if (visited.has(name)) return;
@@ -125,14 +134,27 @@ function traversalOrder(graph: FlowGraph): string[] {
     if (node === undefined) return;
 
     visited.add(name);
+    onPath.add(name);
     order.push(name);
-    for (const connector of node.connectors) visit(connector.target);
+    for (const connector of node.connectors) {
+      if (onPath.has(connector.target)) {
+        backEdges.add(edgeKey(name, connector.target));
+      } else {
+        visit(connector.target);
+      }
+    }
+    onPath.delete(name);
   };
 
   if (graph.startTarget !== null) visit(graph.startTarget);
   for (const name of graph.documentOrder) visit(name);
 
-  return order;
+  return { order, backEdges };
+}
+
+/** Element names cannot contain a NUL, so this cannot collide. */
+function edgeKey(from: string, to: string): string {
+  return `${from}\u0000${to}`;
 }
 
 function reachableNames(graph: FlowGraph): Set<string> {
@@ -156,6 +178,7 @@ function toStep(
   step: number,
   stepByName: ReadonlyMap<string, number>,
   reachable: boolean,
+  backEdges: ReadonlySet<string>,
 ): FlowStep {
   const transitions: FlowTransition[] = [];
 
@@ -167,7 +190,7 @@ function toStep(
     transitions.push({
       label: connector.label ?? connector.role,
       targetStep,
-      isBackEdge: targetStep <= step,
+      isBackEdge: backEdges.has(edgeKey(node.name, connector.target)),
     });
   }
 

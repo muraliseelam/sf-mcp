@@ -159,6 +159,21 @@ describe('buildInstructions (§9.5)', () => {
     expect(text).toContain('could NOT be determined');
   });
 
+  it('names a configured org without claiming to have contacted it', () => {
+    // Found in the first real-org run: with --target-org passed, the
+    // instructions still said "none resolved yet", which reads as "pick one".
+    const text = buildInstructions({
+      org: { alias: 'sfmcp-val', configured: true },
+      maxTier: SafetyTier.Read,
+      withheld: [],
+      maxResponseTokens: 6_000,
+    });
+
+    expect(text).toContain('Org: "sfmcp-val", as configured with --target-org');
+    expect(text).toContain('has not been contacted yet');
+    expect(text).not.toContain('PRODUCTION');
+  });
+
   it('handles no org being resolved yet, rather than claiming one', () => {
     const text = buildInstructions({
       org: null,
@@ -183,8 +198,41 @@ describe('buildInstructions (§9.5)', () => {
       maxResponseTokens: 6_000,
     });
 
-    expect(text).toContain('Not registered in this session: deploy_validate, run_apex_tests');
-    expect(text).toContain('--allow-write');
+    expect(text).toContain(
+      'Not registered (side-effecting): deploy_validate, run_apex_tests — restart with --allow-write.',
+    );
+  });
+
+  it('names both flags when two tiers are withheld, since one flag would enable only half', () => {
+    const text = buildInstructions({
+      org: null,
+      maxTier: SafetyTier.Read,
+      withheld: [
+        { name: 'dml_records', tier: SafetyTier.Mutating },
+        { name: 'deploy_validate', tier: SafetyTier.SideEffecting },
+        { name: 'execute_anonymous_apex', tier: SafetyTier.Mutating },
+      ],
+      maxResponseTokens: 6_000,
+    });
+
+    expect(text).toContain(
+      'Not registered (side-effecting): deploy_validate — restart with --allow-write.',
+    );
+    expect(text).toContain(
+      'Not registered (mutating): dml_records, execute_anonymous_apex — restart with --allow-write --allow-mutating.',
+    );
+  });
+
+  it('says that mutating calls need a confirmation token once Tier 2 is enabled', () => {
+    const text = buildInstructions({
+      org: { alias: 'uat', isProduction: false, assumedProduction: false },
+      maxTier: SafetyTier.Mutating,
+      withheld: [],
+      maxResponseTokens: 6_000,
+    });
+
+    expect(text).toContain('mutating tools are enabled');
+    expect(text).toContain('confirmation token');
   });
 
   it('stays short: the string is paid for once per session', () => {

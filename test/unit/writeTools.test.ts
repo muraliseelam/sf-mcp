@@ -42,9 +42,9 @@ import { RATE_LIMIT_CODE } from '../../src/salesforce/polling.js';
 import { planRegistration } from '../../src/server/registry.js';
 import { assumedProductionIdentity, toOrgIdentity } from '../../src/salesforce/orgIdentity.js';
 import {
-  ALL_TOOL_NAMES,
   TIER_0_TOOL_NAMES,
   TIER_1_TOOL_NAMES,
+  TIER_2_TOOL_NAMES,
   buildToolCatalog,
 } from '../../src/tools/index.js';
 import type { Envelope, TruncationNote } from '../../src/types.js';
@@ -100,15 +100,21 @@ describe('row 17: Tier 1 tools are absent without --allow-write', () => {
     const plan = planRegistration(buildToolCatalog(h.ctx), h.config.maxTier);
 
     expect(plan.toRegister.map((tool) => tool.name)).toEqual([...TIER_0_TOOL_NAMES]);
-    expect(plan.withheld.map((tool) => tool.name)).toEqual([...TIER_1_TOOL_NAMES]);
+    expect(plan.withheld.map((tool) => tool.name)).toEqual([
+      ...TIER_1_TOOL_NAMES,
+      ...TIER_2_TOOL_NAMES,
+    ]);
   });
 
-  it('registers both Tier 1 tools once the flag is passed', () => {
+  it('registers both Tier 1 tools once the flag is passed, and still withholds Tier 2', () => {
     const h = writeHarness();
     const plan = planRegistration(buildToolCatalog(h.ctx), h.config.maxTier);
 
-    expect(plan.toRegister.map((tool) => tool.name)).toEqual([...ALL_TOOL_NAMES]);
-    expect(plan.withheld).toEqual([]);
+    expect(plan.toRegister.map((tool) => tool.name)).toEqual([
+      ...TIER_0_TOOL_NAMES,
+      ...TIER_1_TOOL_NAMES,
+    ]);
+    expect(plan.withheld.map((tool) => tool.name)).toEqual([...TIER_2_TOOL_NAMES]);
   });
 
   it('declares both at the side-effecting tier, not the read one', () => {
@@ -181,12 +187,19 @@ describe('deploy_validate cannot become a deploy', () => {
     expect(envelope.data.checkOnly).toBe(true);
   });
 
-  it('offers no write member other than the validation and the test enqueue', () => {
+  it('offers exactly four write members: two that enqueue, two that mutate', () => {
     const h = writeHarness();
     return h.ctx.writeProvider.getWriteConnection(undefined).then((write) => {
       // The whole surface, enumerated. A new member here is a deliberate act,
-      // and this test is where it has to be argued for.
-      expect(Object.keys(write).sort()).toEqual(['enqueueApexTests', 'validateDeploy']);
+      // and this test is where it has to be argued for. The two mutating members
+      // are reachable only from a tool built with `defineConfirmedTool`; see
+      // `mutatingTools.test.ts`.
+      expect(Object.keys(write).sort()).toEqual([
+        'enqueueApexTests',
+        'executeAnonymousApex',
+        'runDml',
+        'validateDeploy',
+      ]);
     });
   });
 });

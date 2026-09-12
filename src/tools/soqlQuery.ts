@@ -107,6 +107,11 @@ export function soqlQueryTool(ctx: ToolContext): ToolDefinition {
         records: page.rows,
         totalSize: page.totalSize,
         returnedSoFar: page.scannedSoFar,
+        // A bare COUNT() comes back from the org as zero records and a
+        // totalSize, which reads as "nothing matched" to a model that did not
+        // know to look at totalSize. Found in the first real-org run; naming
+        // the number is the difference between an answer and a puzzle.
+        ...(isBareCount(guarded.query) ? { count: page.totalSize } : {}),
       };
 
       if (page.nextState === null || withheld === 0) {
@@ -168,4 +173,13 @@ function readCursor(
     params: cursorParams(args as Record<string, unknown>),
     now,
   });
+}
+
+/**
+ * `SELECT COUNT() FROM ...` with no other projection: the one shape whose whole
+ * answer lives in `totalSize`. `COUNT(Id)` and grouped counts return rows and
+ * are left alone.
+ */
+export function isBareCount(soql: string): boolean {
+  return /^\s*SELECT\s+COUNT\s*\(\s*\)\s+FROM\s/i.test(soql);
 }

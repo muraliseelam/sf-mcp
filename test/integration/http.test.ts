@@ -29,7 +29,7 @@ import { parseConfig } from '../../src/config.js';
 import { buildServer } from '../../src/server/createServer.js';
 import { serveHttp, type RunningHttpServer } from '../../src/transports/http.js';
 import { SESSION_IDLE_MS } from '../../src/transports/sessions.js';
-import { ALL_TOOL_NAMES, TIER_0_TOOL_NAMES } from '../../src/tools/index.js';
+import { ALL_TOOL_NAMES, TIER_0_TOOL_NAMES, TIER_1_TOOL_NAMES } from '../../src/tools/index.js';
 import { fakeOrgProvider } from '../fixtures/fakeOrgProvider.js';
 import { virtualClock } from '../fixtures/harness.js';
 
@@ -104,6 +104,17 @@ describe('streamable HTTP', () => {
 
   it('holds the tier gate over HTTP exactly as it does over stdio', async () => {
     const server = await start(['--allow-write']);
+    const client = await connectStreamable(server);
+
+    const { tools } = await client.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual(
+      [...TIER_0_TOOL_NAMES, ...TIER_1_TOOL_NAMES].sort(),
+    );
+  });
+
+  it('exposes the Tier 2 tools over HTTP only under both write flags', async () => {
+    const server = await start(['--allow-write', '--allow-mutating']);
     const client = await connectStreamable(server);
 
     const { tools } = await client.listTools();

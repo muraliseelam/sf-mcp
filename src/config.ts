@@ -64,7 +64,7 @@ export interface TelemetryConfig {
 export interface ServerConfig {
   /** Highest tier whose tools are registered at all. §8.1. */
   readonly maxTier: SafetyTier;
-  /** Whether Tier 2 tools may target a production org. */
+  /** Whether tools above Tier 0 may target a production org. §8.2. */
   readonly allowProductionWrite: boolean;
   readonly maxResponseTokens: number;
   /** Explicit org alias; `undefined` means "resolve the CLI default". §5. */
@@ -95,6 +95,7 @@ export function parseConfig(input: ParseConfigInput): ServerConfig {
   const { argv, env, cwd } = input;
 
   let allowWrite = false;
+  let allowMutating = false;
   let allowProductionWrite = false;
   let maxResponseTokens = DEFAULT_MAX_RESPONSE_TOKENS;
   let targetOrg: string | undefined;
@@ -114,6 +115,9 @@ export function parseConfig(input: ParseConfigInput): ServerConfig {
     switch (flag) {
       case '--allow-write':
         allowWrite = true;
+        break;
+      case '--allow-mutating':
+        allowMutating = true;
         break;
       case '--allow-production-write':
         allowProductionWrite = true;
@@ -191,8 +195,17 @@ export function parseConfig(input: ParseConfigInput): ServerConfig {
     );
   }
 
+  // Same reasoning, one tier up. Refusing beats starting a server whose operator
+  // believes anonymous Apex is enabled when no Tier 2 tool was registered.
+  if (allowMutating && !allowWrite) {
+    throw new ConfigError(
+      '--allow-mutating has no effect without --allow-write, so no mutating tool would be registered.',
+      'Pass --allow-write as well, or drop --allow-mutating.',
+    );
+  }
+
   return Object.freeze({
-    maxTier: allowWrite ? SafetyTier.SideEffecting : SafetyTier.Read,
+    maxTier: maxTierFor({ allowWrite, allowMutating }),
     allowProductionWrite,
     maxResponseTokens,
     targetOrg,
@@ -206,6 +219,20 @@ export function parseConfig(input: ParseConfigInput): ServerConfig {
     }),
     telemetry: Object.freeze(resolveTelemetry({ telemetryFlag, telemetryPrint, env })),
   });
+}
+
+/**
+ * The tier ceiling, which is the *only* thing that decides which tools exist.
+ *
+ * Written as a function rather than a nested conditional because the two flags
+ * are cumulative and each step is a distinct decision: `--allow-write` admits
+ * tools that touch a shared org resource without persisting, and
+ * `--allow-mutating` admits tools that persist. Neither implies the other, and
+ * `--allow-mutating` alone has already been refused above.
+ */
+function maxTierFor(input: { allowWrite: boolean; allowMutating: boolean }): SafetyTier {
+  if (!input.allowWrite) return SafetyTier.Read;
+  return input.allowMutating ? SafetyTier.Mutating : SafetyTier.SideEffecting;
 }
 
 /**
