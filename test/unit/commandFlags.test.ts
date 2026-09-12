@@ -17,6 +17,7 @@ import { SafetyTier } from '../../src/safety/tiers.js';
 /** Every flag at the default oclif hands the command. */
 const BASE = {
   'allow-write': false,
+  'allow-mutating': false,
   'allow-production-write': false,
   'max-response-tokens': 6_000,
   telemetry: false,
@@ -85,6 +86,19 @@ describe('both front doors agree', () => {
 
   it('inherits the same refusal of --allow-production-write on its own', () => {
     expect(() => configFrom({ ...BASE, 'allow-production-write': true })).toThrow(
+      /no effect without --allow-write/,
+    );
+  });
+
+  it('reaches the mutating ceiling only when both write flags are present', () => {
+    expect(configFrom({ ...BASE, 'allow-write': true, 'allow-mutating': true }).maxTier).toBe(
+      SafetyTier.Mutating,
+    );
+    expect(configFrom({ ...BASE, 'allow-write': true }).maxTier).toBe(SafetyTier.SideEffecting);
+  });
+
+  it('inherits the same refusal of --allow-mutating on its own', () => {
+    expect(() => configFrom({ ...BASE, 'allow-mutating': true })).toThrow(
       /no effect without --allow-write/,
     );
   });

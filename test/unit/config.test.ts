@@ -38,13 +38,23 @@ describe('defaults', () => {
 });
 
 describe('safety flags (Q1)', () => {
-  it('--allow-write raises the ceiling to side-effecting, never to mutating', () => {
-    // Q1: v1 ships read-only + Tier 1. No flag reaches Tier 2, because no Tier 2
-    // tool exists to reach.
+  it('--allow-write raises the ceiling to side-effecting, and no further', () => {
+    // The production flag widens *where* a write may go, not *what* may be
+    // written: it never raises the tier on its own.
     expect(parse(['--allow-write']).maxTier).toBe(SafetyTier.SideEffecting);
     expect(parse(['--allow-write', '--allow-production-write']).maxTier).toBe(
       SafetyTier.SideEffecting,
     );
+  });
+
+  it('--allow-mutating raises the ceiling to mutating, but only alongside --allow-write', () => {
+    expect(parse(['--allow-write', '--allow-mutating']).maxTier).toBe(SafetyTier.Mutating);
+    expect(parse(['--allow-mutating', '--allow-write']).maxTier).toBe(SafetyTier.Mutating);
+  });
+
+  it('refuses --allow-mutating on its own, rather than starting with no mutating tool', () => {
+    expect(() => parse(['--allow-mutating'])).toThrow(ConfigError);
+    expect(() => parse(['--allow-mutating'])).toThrow(/no effect without --allow-write/);
   });
 
   it('refuses --allow-production-write on its own, rather than silently doing nothing', () => {

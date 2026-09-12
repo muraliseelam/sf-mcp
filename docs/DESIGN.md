@@ -505,10 +505,14 @@ transaction and can block real users.
 
 ### 8.4 Anonymous Apex
 
-Not shipped in v1 (§9.4). When it ships it is Tier 2, it never runs against a production
+Shipped as `execute_anonymous_apex`, Tier 2, behind `--allow-write --allow-mutating` (Q1,
+decided 2026-09-12; §9.4 records the earlier position). It never runs against a production
 org without `--allow-production-write`, and its `ChangePlan` includes the full body it
 will execute — because there is no static analysis of anonymous Apex that is honest
-enough to summarize it. The plan shows the code; the human approves the code.
+enough to summarize it. The plan shows the code; the human approves the code. The body is
+capped at 10,000 characters so the plan can contain it; the debug log is returned only on
+request, as a tail, within the budget. Validated against a real org:
+`docs/ORG-VALIDATION.md`.
 
 ### 8.5 Two-phase confirmation
 
@@ -525,6 +529,12 @@ Every Tier 2 tool takes `confirmationToken?: string`.
   `CONFIRMATION_EXPIRED`. This is what stops a model from previewing a one-class deploy
   and then executing a fifty-class one with the same token.
 - `processNonce` is random per process, so tokens never survive a restart.
+- **A token is presented at most once** (added with the Tier 2 tools). A per-server
+  `ConfirmationRegistry` records each issued token with the org it was issued for and its
+  expiry, and consumes it on presentation — before the hash is compared, so a refused
+  confirmation also spends the token. The registry is why expiry can be enforced at all:
+  the recomputed plan's `expiresAt` is always five minutes away, and the token carries no
+  issue time. It is also what lets a cross-org attempt name both orgs. See §17.
 
 ---
 
@@ -644,16 +654,19 @@ Flow XML → `fast-xml-parser` → node map → ordered walk from `<start>`.
   parser's position. We do not return a partial step list, because a partial control-flow
   listing is worse than no listing.
 
-### 9.4 Gap between the stated safety model and the v1 tool list
+### 9.4 Gap between the stated safety model and the v1 tool list — closed
 
-The requirements describe gating for "deploy, DML, anonymous Apex", but the required tool
-list contains **no** tool that performs any of the three — `deploy_validate` is
-check-only and `soql_query` is read-only. So v1 ships the Tier 2 machinery (§8.5) fully
-built and unit-tested, with **zero Tier 2 tools registered**.
+As first written: the requirements describe gating for "deploy, DML, anonymous Apex", but
+the required tool list contained **no** tool that performs any of the three, so the plan
+was to ship the Tier 2 machinery (§8.5) built and unit-tested with **zero Tier 2 tools
+registered**, and decide later (Q1).
 
-I think that is the right call for a first release — the write path is where an
-open-source Salesforce tool earns or loses trust, and shipping it with no real users yet
-is backwards. **This is the main thing I want your decision on** (§16, Q1).
+Decided 2026-09-12: the two Tier 2 tools ship — `execute_anonymous_apex` and
+`dml_records` — behind a second flag, `--allow-mutating`, which requires `--allow-write`
+and registers nothing on its own. Completing them exposed a defect in the gate that could
+not be seen while nothing called it (§17), which is the argument for shipping them: a write
+path nobody reaches is a write path nobody has tested. Both were driven against a real org
+before this decision was recorded (`docs/ORG-VALIDATION.md`).
 
 ### 9.5 Server `instructions`
 
@@ -840,19 +853,20 @@ Milestones 1–8 are complete; 9 is the README.
 
 ## 16. Open questions — I need your call before implementing
 
-**Q1 (blocking the safety design).** Ship v1 with **zero Tier 2 tools** as proposed in
-§9.4, or add `execute_anonymous_apex` + `dml_records` now behind the full gate? My
-recommendation: ship read-only + Tier 1 first. Correct me if the write path is the point.
+**Q1. ANSWERED 2026-09-12 — ship both Tier 2 tools.** `execute_anonymous_apex` and
+`dml_records` register under `--allow-write --allow-mutating`. See §9.4 for the reasoning
+and §17 for the gate defect that completing them found.
 
-**Q2 (blocking packaging).** What npm scope? `@<scope>/sf-mcp` is a placeholder — I need
-the real one for `package.json`, the README install block, and the `sf` plugin name.
-Also: is the plugin published as the same package (`oclif` block in the same
-`package.json`) or a separate `sf-plugin-mcp`? Same package is my recommendation —
-one version, one release, genuinely "two front doors, one binary".
+**Q2. ANSWERED 2026-09-12 — `sf-mcp-server`, unscoped, same package.** The name `sf-mcp`
+belongs to another project on npm (`sf-mcp@1.3.2`, a wrapper around the `sf` CLI). The
+`@muraliseelam` scope is not available to this npm login (`npm org ls muraliseelam` → 403).
+`npm view sf-mcp-server` returned E404 on 2026-09-11. The binary stays `sf-mcp` and the
+`sf` plugin ships from the same package. Nothing is published yet.
 
-**Q3 (small).** Drop `@salesforce/apex-node` and use the raw Tooling API for test
-runs + coverage? Saves a 418k-download dep; costs some result-parsing code we'd own.
-Default is to keep it.
+**Q3. ANSWERED 2026-09-12 — keep `@salesforce/apex-node`.** `execute_anonymous_apex` uses
+its `ExecuteService`, which is the SOAP call that returns the debug log; the Tooling REST
+endpoint does not. `run_apex_tests` still uses the raw Tooling API. So the dependency is
+now used, and the question is closed.
 
 **Q4 (small).** Telemetry: the kickoff prompt was cut off mid-sentence. §13 is my
 reading of it — and there is no endpoint yet. Ship §13 with the endpoint configurable and
@@ -901,3 +915,13 @@ to find them.
 None of the four is a stylistic quibble: the first loses data, the second makes
 required behaviour unrepresentable, the third makes an exact answer read as an
 unknown one, and the fourth describes calls the APIs do not support.
+
+Found later, while completing the Tier 2 tools and running against a real org:
+
+| §    | What it said                                                                             | What is true                                                                                                                                                                                                                     |
+| ---- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §8.5 | A confirmation expires after five minutes, checked against the plan's `expiresAt`        | The plan is recomputed at confirmation time, so its expiry was always five minutes away and the check could never fire; the token carries no issue time. A per-server ledger now enforces expiry, single use and the org binding |
+| §8.5 | Nothing prevented presenting the same token twice                                        | The token is a pure function of the plan; the ledger consumes it on first presentation                                                                                                                                           |
+| §9.3 | A Flow's start is `<start><connector>`                                                   | Flows saved before that element existed, including every `sfdc_default_` flow Salesforce ships, name the first element in `<startElementReference>`                                                                              |
+| §9.3 | A connector to a lower-numbered step is a loop                                           | Only an edge to an ancestor on the traversal path is a loop; a join in a diamond is not                                                                                                                                          |
+| §11  | Every org failure becomes `UPSTREAM_ERROR` with "check the org is reachable, then retry" | The org's own code says whether the fix is the argument (`INVALID_ARGUMENT`), the name (`NOT_FOUND`), the user's permissions or the session; `classifyOrgError` renders each                                                     |

@@ -11,6 +11,8 @@ import type {
   DeployStartResult,
   DeployStatusResult,
   DescribeSObjectResult,
+  DmlRequest,
+  ExecuteAnonymousInput,
   FileProperties,
   ListMetadataQuery,
   OrgConnection,
@@ -18,6 +20,8 @@ import type {
   OrgProvider,
   OrgWriteConnection,
   QueryResult,
+  RawDmlResult,
+  RawExecuteAnonymousResult,
   ResolvedConnection,
   RetrieveMetadataInput,
   RetrieveMetadataResult,
@@ -70,6 +74,21 @@ export interface FakeOrgProviderOptions {
   /** The test run id `enqueueApexTests` hands back. */
   testRunId?: string;
   /**
+   * The raw execute-anonymous response. Deliberately typed as the raw shape, so
+   * a test can hand back nulls, strings where booleans belong, and other things
+   * a real org has been known to send.
+   */
+  executeAnonymousResponse?: RawExecuteAnonymousResult;
+  /**
+   * The raw DML response.
+   *
+   * `unknown` rather than `RawDmlResult[]` so a test can return a short list, a
+   * non-array or `null` — the three shapes that must not become a report of
+   * success, and which the declared return type would otherwise forbid a test
+   * from producing at all.
+   */
+  dmlResponse?: unknown;
+  /**
    * Thrown by a write member, so a rate-limit or refusal test can fail exactly
    * one call. A function form lets a test fail the first N attempts and then
    * succeed, which is how the retry curve is exercised.
@@ -102,11 +121,20 @@ export interface FakeOrgProvider extends OrgProvider, WriteOrgProvider {
    * counter that makes "a refused call enqueues nothing" an assertion rather
    * than an assumption.
    */
-  writes: { validateDeploy: number; enqueueApexTests: number };
+  writes: {
+    validateDeploy: number;
+    enqueueApexTests: number;
+    executeAnonymousApex: number;
+    runDml: number;
+  };
   /** The exact arguments of every validation, so `checkOnly` can be asserted. */
   validations: ValidateDeployInput[];
   /** The exact arguments of every test enqueue. */
   enqueuedTestRuns: EnqueueApexTestsRequest[];
+  /** Every anonymous block this server asked the org to run. */
+  executedApex: ExecuteAnonymousInput[];
+  /** Every DML request, so `allOrNone` and the record set can be asserted. */
+  dmlRequests: DmlRequest[];
 }
 
 export const SANDBOX_ROW: OrganizationRow = {
@@ -126,9 +154,11 @@ export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgPr
   };
   const queries: string[] = [];
   const apiCalls = { describe: 0, listMetadata: 0, retrieve: 0, limits: 0, deploy: 0 };
-  const writes = { validateDeploy: 0, enqueueApexTests: 0 };
+  const writes = { validateDeploy: 0, enqueueApexTests: 0, executeAnonymousApex: 0, runDml: 0 };
   const validations: ValidateDeployInput[] = [];
   const enqueuedTestRuns: EnqueueApexTestsRequest[] = [];
+  const executedApex: ExecuteAnonymousInput[] = [];
+  const dmlRequests: DmlRequest[] = [];
   const identity = options.identity ?? toOrgIdentity(SANDBOX_ROW);
 
   function failIfAsked(member: keyof OrgConnection): void {
@@ -263,6 +293,41 @@ export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgPr
       failWriteIfAsked('enqueueApexTests', writes.enqueueApexTests);
       return Promise.resolve({ testRunId: options.testRunId ?? '707000000000001AAA' });
     },
+
+    executeAnonymousApex(input: ExecuteAnonymousInput): Promise<RawExecuteAnonymousResult> {
+      writes.executeAnonymousApex += 1;
+      executedApex.push(input);
+      failWriteIfAsked('executeAnonymousApex', writes.executeAnonymousApex);
+      // The default is a *successful* execution rather than an empty object,
+      // because an empty object is a response `normalizeExecuteAnonymous`
+      // refuses — and a test asserting the happy path should not have to
+      // rediscover that.
+      return Promise.resolve(options.executeAnonymousResponse ?? { compiled: true, success: true });
+    },
+
+    runDml(request: DmlRequest): Promise<readonly RawDmlResult[]> {
+      writes.runDml += 1;
+      dmlRequests.push(request);
+      failWriteIfAsked('runDml', writes.runDml);
+      if (options.dmlResponse !== undefined) {
+        // Cast because the whole point of the option is to produce a response
+        // the declared type forbids. This is a fake standing in for an org, and
+        // an org is not bound by our interfaces.
+        return Promise.resolve(options.dmlResponse as readonly RawDmlResult[]);
+      }
+      // One success per submitted record, with a synthetic id. Matching the
+      // submitted count is deliberate: a fake that returned a short list would
+      // make every happy-path test trip the "did not account for every record"
+      // refusal, and that refusal deserves its own explicit test instead.
+      return Promise.resolve(
+        request.records.map((record, index) => ({
+          id: typeof record['Id'] === 'string' ? record['Id'] : syntheticId(index),
+          success: true,
+          created: request.operation === 'insert' || request.operation === 'upsert',
+          errors: [],
+        })),
+      );
+    },
   };
 
   const resolved: ResolvedConnection = {
@@ -279,6 +344,8 @@ export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgPr
     writes,
     validations,
     enqueuedTestRuns,
+    executedApex,
+    dmlRequests,
 
     listAuthorizations(): Promise<readonly AuthorizedOrg[]> {
       calls.listAuthorizations += 1;
@@ -310,4 +377,15 @@ export function fakeOrgProvider(options: FakeOrgProviderOptions = {}): FakeOrgPr
 function canned<T>(response: QueryResult<unknown> | undefined): QueryResult<T> {
   if (response === undefined) return { done: true, totalSize: 0, records: [] };
   return response as QueryResult<T>;
+}
+
+/**
+ * A plausible 18-character record id for a record the fake pretends to create.
+ *
+ * Shaped like a real one — `001` is the Account prefix — because a test that
+ * asserts on an id should be asserting on something that would pass the same
+ * validation a real id does.
+ */
+function syntheticId(index: number): string {
+  return `001${String(index).padStart(12, '0')}AAA`;
 }

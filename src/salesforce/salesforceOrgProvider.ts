@@ -13,6 +13,7 @@
 
 import { readFile, stat } from 'node:fs/promises';
 
+import { ExecuteService } from '@salesforce/apex-node';
 import { AuthInfo, ConfigAggregator, Connection, StateAggregator } from '@salesforce/core';
 import { ComponentSet } from '@salesforce/source-deploy-retrieve';
 
@@ -24,6 +25,8 @@ import type {
   DeployStartResult,
   DeployStatusResult,
   DescribeSObjectResult,
+  DmlRequest,
+  ExecuteAnonymousInput,
   FileProperties,
   ListMetadataQuery,
   OrgConnection,
@@ -31,6 +34,8 @@ import type {
   OrgProvider,
   OrgWriteConnection,
   QueryResult,
+  RawDmlResult,
+  RawExecuteAnonymousResult,
   ResolvedConnection,
   RetrieveMetadataInput,
   RetrieveMetadataResult,
@@ -201,6 +206,69 @@ export function createSalesforceOrgProvider(
         }
         return { testRunId };
       },
+
+      /**
+       * Q3, as decided: `@salesforce/apex-node` rather than the bare Tooling
+       * endpoint. Not for convenience — the SOAP call it makes is the only one
+       * that returns the **debug log**, which the Tooling REST endpoint does not,
+       * and hand-rolling that SOAP envelope here would put untested code below
+       * the seam.
+       *
+       * **`includeDebugLog` is not sent to the org**, because there is nothing to
+       * send it as: apex-node always attaches a `DebuggingHeader`, so the org
+       * always returns a log. The flag decides whether this server *reports* it,
+       * which is where the context cost is. The tool's description says so.
+       *
+       * The response goes up **unnormalised**. `anonymousApex.ts` decides what it
+       * means, and is pure and tested against nulls, wrong types and missing
+       * fields. An adapter that pre-digested this would move that judgement into
+       * the one file no test exercises.
+       */
+      async executeAnonymousApex(input: ExecuteAnonymousInput): Promise<RawExecuteAnonymousResult> {
+        try {
+          const service = new ExecuteService(connection);
+          // Widened to the raw shape on the way out: the library's declared
+          // return type is a promise about the library, not about what this org
+          // actually sent, and `anonymousApex.ts` re-checks every field.
+          const result: RawExecuteAnonymousResult = await service.executeAnonymous({
+            apexCode: input.apexCode,
+          });
+          return result;
+        } catch (cause) {
+          throw upstreamError(
+            'Executing anonymous Apex',
+            cause,
+            'Check the org is reachable with `sf org display`. Before running the block again, check the org for any effect this attempt may have had — the request may have reached the org even though the response did not come back.',
+          );
+        }
+      },
+
+      /**
+       * One atomic DML call.
+       *
+       * Three things here are load bearing and each would be a silent
+       * correctness failure if changed:
+       *
+       * - **`records` is always an array.** jsforce routes an array through
+       *   `/composite/sobjects`, which is the atomic path. A single record goes
+       *   through the per-record endpoint instead, which is not.
+       * - **`allOrNone: true`**, taken from the request, whose type makes any
+       *   other value unrepresentable.
+       * - **`allowRecursive` is never set.** With it, jsforce silently splits a
+       *   request above 200 into several calls — and several all-or-nothing
+       *   calls are not one all-or-nothing call. The 200 cap is enforced above,
+       *   so this is the second lock on the same door.
+       */
+      async runDml(request: DmlRequest): Promise<readonly RawDmlResult[]> {
+        const records = request.records.map((record) => ({ ...record }));
+        const options = { allOrNone: request.allOrNone };
+
+        // Through `unknown` at each call: jsforce's generics are keyed to its
+        // own schema types, and this server describes records with plain
+        // objects on purpose. The boundary is crossed once, here.
+        const raw: unknown = await runOperation(connection, request, records, options);
+        return (Array.isArray(raw) ? raw : [raw]) as RawDmlResult[];
+      },
     };
   }
 
@@ -251,6 +319,61 @@ export function createSalesforceOrgProvider(
   }
 
   return { listAuthorizations, getDefaultTarget, getConnection, getWriteConnection };
+}
+
+/**
+ * Dispatches one DML operation onto jsforce.
+ *
+ * A `switch` rather than a lookup table so that the four calls keep their own
+ * signatures: `upsert` takes the external id field as a positional argument and
+ * `destroy` takes ids rather than records, and a table would have had to erase
+ * both differences behind a cast.
+ *
+ * jsforce's DML generics are keyed to an SObject schema map. Under the default
+ * `Schema` every object name is a string and every record is a plain object,
+ * which is exactly how this server describes records, so no cast is needed. The
+ * result comes back as `unknown` on purpose: the caller re-checks its shape.
+ *
+ * Not `async`: each branch returns the library's own promise, and a rejection
+ * reaches the caller either way.
+ */
+function runOperation(
+  connection: Connection,
+  request: DmlRequest,
+  records: Record<string, unknown>[],
+  options: { allOrNone: true },
+): Promise<unknown> {
+  const sobject = request.sobject;
+
+  switch (request.operation) {
+    case 'insert':
+      return connection.create(sobject, records, options);
+    case 'update':
+      return connection.update(
+        sobject,
+        records.map((record) => ({ ...record, Id: String(record['Id']) })),
+        options,
+      );
+    case 'delete':
+      return connection.destroy(
+        sobject,
+        records.map((record) => String(record['Id'])),
+        options,
+      );
+    case 'upsert': {
+      const externalIdField = request.externalIdField;
+      if (externalIdField === undefined) {
+        // Unreachable: `validateDml` refuses an upsert without one. Kept because
+        // "unreachable" here depends on a check in a different file.
+        throw upstreamError(
+          'Upserting records',
+          new Error('no external id field was supplied'),
+          'Pass externalIdField naming an External ID field on the object.',
+        );
+      }
+      return connection.upsert(sobject, records, externalIdField, options);
+    }
+  }
 }
 
 /** Aliases resolve through the state aggregator; a username passes through. */

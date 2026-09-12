@@ -15,7 +15,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import type { ServerConfig } from '../config.js';
 import { SfMcpError } from '../errors.js';
-import { createProcessNonce } from '../safety/writeGate.js';
+import { ConfirmationRegistry, createProcessNonce } from '../safety/writeGate.js';
 import type { OrgProvider, WriteOrgProvider } from '../salesforce/orgProvider.js';
 import { realSleep } from '../salesforce/polling.js';
 import type { Telemetry } from '../telemetry/telemetry.js';
@@ -95,6 +95,10 @@ function unwiredWriteProvider(): WriteOrgProvider {
 export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer {
   const version = deps.version ?? '0.1.0';
   const now = deps.now ?? Date.now;
+  // Minted here, before the context, because both the context and the returned
+  // `BuiltServer` must report the *same* nonce — a token hashed with one and
+  // checked against another would never match.
+  const processNonce = deps.processNonce ?? createProcessNonce();
 
   // One context, built here and shared by every tool and resource. Nothing about
   // an org, a cache or a clock is ambient, which is what lets a test construct a
@@ -102,6 +106,10 @@ export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer
   const ctx: WriteToolContext = {
     orgProvider: deps.orgProvider,
     writeProvider: deps.writeProvider ?? unwiredWriteProvider(),
+    // Per server instance. Two HTTP sessions get two servers and therefore two
+    // ledgers, so one session's confirmation is not presentable by another.
+    confirmations: new ConfirmationRegistry({ now }),
+    processNonce,
     config,
     telemetry: deps.telemetry ?? new NoopTelemetry(),
     identity: deps.identity ?? {
@@ -123,8 +131,9 @@ export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer
 
   const instructions = buildInstructions({
     // The org is resolved lazily on first use, so startup neither blocks on the
-    // network nor fails when no org is authenticated yet.
-    org: null,
+    // network nor fails when no org is authenticated yet. A configured alias is
+    // still named, because it is the one thing known for certain at this point.
+    org: config.targetOrg === undefined ? null : { alias: config.targetOrg, configured: true },
     maxTier: config.maxTier,
     withheld: plan.withheld,
     maxResponseTokens: config.maxResponseTokens,
@@ -139,6 +148,6 @@ export function buildServer(deps: ServerDeps, config: ServerConfig): BuiltServer
     registration,
     resources,
     instructions,
-    processNonce: deps.processNonce ?? createProcessNonce(),
+    processNonce,
   };
 }

@@ -222,9 +222,13 @@ export interface DeployStatusResult {
  * So a Tier 0 tool cannot acquire a side effect by reaching for one: naming any
  * of this from a file whose context is a `ToolContext` is a compile error.
  *
- * Both members **enqueue and return**. Neither waits, and neither reads status —
- * status is read back through `OrgConnection`, which is why polling a deploy or
- * a test run needs no write access at all.
+ * The first two members **enqueue and return**. Neither waits, and neither reads
+ * status — status is read back through `OrgConnection`, which is why polling a
+ * deploy or a test run needs no write access at all.
+ *
+ * The last two are the Tier 2 surface and do not enqueue: they apply. They are
+ * reachable only from a tool built with `defineConfirmedTool`, which calls them
+ * only after a confirmation token has been consumed and matched.
  */
 export interface OrgWriteConnection {
   /**
@@ -239,6 +243,95 @@ export interface OrgWriteConnection {
 
   /** Enqueues an async Apex test run and returns the `AsyncApexJob` id. */
   enqueueApexTests(input: EnqueueApexTestsRequest): Promise<{ testRunId: string }>;
+
+  /**
+   * Compiles and runs an anonymous Apex block, synchronously. Tier 2.
+   *
+   * Returns whatever the org said, unnormalised — `anonymousApex.ts` is what
+   * turns it into an answer, and it is pure and tested against hostile shapes.
+   * An adapter that pre-digested this would put untested logic below the seam.
+   */
+  executeAnonymousApex(input: ExecuteAnonymousInput): Promise<RawExecuteAnonymousResult>;
+
+  /**
+   * Applies one **atomic** DML operation to at most 200 records. Tier 2.
+   *
+   * All-or-nothing is not a request the caller can decline: see
+   * {@link DmlRequest}. A partial apply reported as success is the worst thing
+   * this server could do to someone's org.
+   */
+  runDml(request: DmlRequest): Promise<readonly RawDmlResult[]>;
+}
+
+// --- Anonymous Apex ----------------------------------------------------------
+
+export interface ExecuteAnonymousInput {
+  /** The block to run, exactly as the caller wrote it and the human approved it. */
+  apexCode: string;
+  /** Whether to ask the org for the debug log. Off unless the caller asked. */
+  includeDebugLog: boolean;
+}
+
+/**
+ * An execute-anonymous response as the org sent it.
+ *
+ * Every member is optional and `unknown`-ish on purpose: this is the shape we
+ * *hope* for, not one we assume. `normalizeExecuteAnonymous` in
+ * `anonymousApex.ts` decides what any of it means, and does so against fixtures
+ * that include nulls, wrong types and missing fields.
+ */
+export interface RawExecuteAnonymousResult {
+  compiled?: unknown;
+  success?: unknown;
+  logs?: unknown;
+  diagnostic?: unknown;
+}
+
+// --- DML ---------------------------------------------------------------------
+
+export const DML_OPERATIONS = ['insert', 'update', 'delete', 'upsert'] as const;
+export type DmlOperation = (typeof DML_OPERATIONS)[number];
+
+/**
+ * One atomic DML request.
+ *
+ * `allOrNone` is the literal type `true`, in the same spirit as
+ * `ValidationDeployOptions.checkOnly`: no expression in this codebase can build
+ * a request that permits a partial apply, because no value of type `false` is
+ * assignable to `true`. The adapter must also never enable jsforce's
+ * `allowRecursive`, which would split a request into several calls and defeat
+ * the atomicity this type is asserting — that is a comment rather than a type,
+ * because it is an option we simply never pass.
+ */
+export interface DmlRequest {
+  operation: DmlOperation;
+  /** SObject API name, already validated as an identifier. */
+  sobject: string;
+  /**
+   * Records to apply, at most 200 — the sObject Collections API's own atomicity
+   * boundary. For `delete` each record carries only `Id`.
+   */
+  records: readonly Readonly<Record<string, DmlFieldValue>>[];
+  /** External id field, for `upsert` only. */
+  externalIdField?: string | undefined;
+  readonly allOrNone: true;
+}
+
+/** Field values this server will send. Primitives only; see `dml.ts`. */
+export type DmlFieldValue = string | number | boolean | null;
+
+/**
+ * One row of a DML response, as the org sent it.
+ *
+ * Same reasoning as {@link RawExecuteAnonymousResult}: normalisation is pure and
+ * lives above the seam, so it can be tested against a response that is short, is
+ * not an array, or has a `success` the org spelled as a string.
+ */
+export interface RawDmlResult {
+  id?: unknown;
+  success?: unknown;
+  created?: unknown;
+  errors?: unknown;
 }
 
 export interface ValidateDeployInput {

@@ -21,7 +21,9 @@
 import type { ToolDefinition } from '../server/registry.js';
 import { deployValidateTool } from './deployValidate.js';
 import { describeObjectTool } from './describeObject.js';
+import { dmlRecordsTool } from './dmlRecords.js';
 import { diffOrgsTool } from './diffOrgs.js';
+import { executeAnonymousApexTool } from './executeAnonymousApex.js';
 import { explainFlowTool } from './explainFlow.js';
 import { getDeployStatusTool } from './getDeployStatus.js';
 import { listApexClassesTool } from './listApexClasses.js';
@@ -46,6 +48,8 @@ export function buildToolCatalog(ctx: WriteToolContext): readonly ToolDefinition
     getDeployStatusTool(ctx),
     deployValidateTool(ctx),
     runApexTestsTool(ctx),
+    executeAnonymousApexTool(ctx),
+    dmlRecordsTool(ctx),
   ];
 }
 
@@ -66,10 +70,20 @@ export const TIER_0_TOOL_NAMES = [
 export const TIER_1_TOOL_NAMES = ['deploy_validate', 'run_apex_tests'] as const;
 
 /**
+ * Registered only under `--allow-write --allow-mutating`, and every call needs
+ * a confirmation token from its own preview (§8.5).
+ */
+export const TIER_2_TOOL_NAMES = ['execute_anonymous_apex', 'dml_records'] as const;
+
+/**
  * Previously the whole catalog; kept as the Tier 0 list because that is what
  * "the tools a default server registers" means, and several tests assert
  * exactly that.
  */
 export const V1_TOOL_NAMES = TIER_0_TOOL_NAMES;
 
-export const ALL_TOOL_NAMES = [...TIER_0_TOOL_NAMES, ...TIER_1_TOOL_NAMES] as const;
+export const ALL_TOOL_NAMES = [
+  ...TIER_0_TOOL_NAMES,
+  ...TIER_1_TOOL_NAMES,
+  ...TIER_2_TOOL_NAMES,
+] as const;

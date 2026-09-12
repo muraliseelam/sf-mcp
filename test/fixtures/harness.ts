@@ -7,6 +7,7 @@
  */
 
 import { parseConfig, type ServerConfig } from '../../src/config.js';
+import { ConfirmationRegistry } from '../../src/safety/writeGate.js';
 import { estimateTokensOfJson } from '../../src/context/budget.js';
 import { buildToolCatalog } from '../../src/tools/index.js';
 import { createToolCaches } from '../../src/tools/runtime.js';
@@ -21,6 +22,8 @@ export const FROZEN_NOW = Date.UTC(2026, 1, 1, 12, 0, 0);
 export interface HarnessOptions extends FakeOrgProviderOptions {
   /** CLI arguments, so a test can shrink the budget to force truncation. */
   argv?: string[];
+  /** Overridable so a test can make two harnesses agree, or disagree, on it. */
+  processNonce?: string;
 }
 
 /**
@@ -72,7 +75,7 @@ export interface Harness {
 }
 
 export function harness(options: HarnessOptions = {}): Harness {
-  const { argv = [], ...providerOptions } = options;
+  const { argv = [], processNonce, ...providerOptions } = options;
   const provider = fakeOrgProvider({
     // Distinct identities by default, so a two-org tool has two orgs to compare
     // without every test having to say so.
@@ -87,6 +90,14 @@ export function harness(options: HarnessOptions = {}): Harness {
   const ctx: WriteToolContext = {
     orgProvider: provider,
     writeProvider: provider,
+    // The ledger reads the *virtual* clock, so a test can walk a token past its
+    // five-minute expiry without waiting five minutes.
+    confirmations: new ConfirmationRegistry({ now: clock.now }),
+    // Fixed, so a token hash is reproducible across two harnesses in one test —
+    // which is how "a token from another process is refused" is exercised
+    // honestly: the nonce is the same and it is still refused, because the
+    // ledger is not.
+    processNonce: processNonce ?? 'test-nonce',
     config,
     telemetry: {
       record: () => undefined,

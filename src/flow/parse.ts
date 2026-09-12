@@ -158,16 +158,23 @@ function assertWellFormed(xml: string, flowName: string): void {
 
 function extractStartTarget(flow: Record<string, unknown>): string | null {
   const start = asRecord(flow['start']);
-  if (start === undefined) return null;
+  if (start !== undefined) {
+    const connectors = extractConnectors(start);
+    // `scheduledPaths` and similar can add several; the plain `connector` is
+    // the immediate path and is what the numbered listing follows.
+    const target =
+      connectors.find((connector) => connector.role === 'next')?.target ??
+      connectors[0]?.target ??
+      null;
+    if (target !== null) return target;
+  }
 
-  const connectors = extractConnectors(start);
-  // `scheduledPaths` and similar can add several; the plain `connector` is the
-  // immediate path and is what the numbered listing follows.
-  return (
-    connectors.find((connector) => connector.role === 'next')?.target ??
-    connectors[0]?.target ??
-    null
-  );
+  // Flows saved before the `<start>` element existed — and every flow
+  // Salesforce ships under the `sfdc_default_` prefix — name their first element
+  // in `<startElementReference>` instead. Found in the first real-org run: such
+  // a flow was rendered as three unreachable steps with "loops back" on every
+  // connector, because nothing was reachable from a start that had no target.
+  return asText(flow['startElementReference']) ?? null;
 }
 
 /**

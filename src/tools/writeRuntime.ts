@@ -31,17 +31,25 @@
 import type { ZodRawShape, z } from 'zod';
 
 import { SfMcpError } from '../errors.js';
-import { assertProductionWriteAllowed, assertTierAllowed } from '../safety/writeGate.js';
-import type { SafetyTier } from '../safety/tiers.js';
+import {
+  assertProductionWriteAllowed,
+  assertTierAllowed,
+  confirmChangePlan,
+  createChangePlan,
+  type ConfirmationRegistry,
+} from '../safety/writeGate.js';
+import { SafetyTier } from '../safety/tiers.js';
 import { apiHeadroom, type ApiHeadroom } from '../salesforce/limits.js';
 import { isRateLimited } from '../salesforce/polling.js';
 import type { OrgWriteConnection, WriteOrgProvider } from '../salesforce/orgProvider.js';
+import type { ChangeEffect, ChangePlan, ChangePlanKind, OrgSummary } from '../types.js';
 import { describeCause } from '../errors.js';
 import type { ToolDefinition, ToolInvocation } from '../server/registry.js';
 import { estimateTokens } from '../context/budget.js';
 import {
   MAX_NEXT_STEP_CHARS,
   defineTool,
+  metaReserveTokens,
   type OrgSession,
   type ToolContext,
   type ToolOutcome,
@@ -57,6 +65,15 @@ import {
  */
 export interface WriteToolContext extends ToolContext {
   writeProvider: WriteOrgProvider;
+  /**
+   * The issued-confirmation ledger. Per server instance, never module scope.
+   *
+   * Only `defineConfirmedTool` touches it. See `safety/writeGate.ts` for why a
+   * ledger exists at all rather than a self-describing token.
+   */
+  confirmations: ConfirmationRegistry;
+  /** Random per process, so a confirmation token cannot outlive a restart. */
+  processNonce: string;
 }
 
 /** Longest org-supplied failure text this server copies into `data`. */
@@ -131,19 +148,8 @@ export function defineWriteTool<S extends ZodRawShape>(
     description: spec.description,
     schema: spec.schema,
     async body({ args, org, invocation }) {
-      assertTierAllowed(spec.name, spec.tier, ctx.config.maxTier);
-      assertProductionWriteAllowed(
-        org.identity,
-        org.summary.alias,
-        ctx.config.allowProductionWrite,
-      );
-
-      const budget = await readApiHeadroom(ctx, org);
-      if (budget.headroom?.exhausted === true) throw apiLimitExhausted(budget.headroom);
-
-      const write = await ctx.writeProvider.getWriteConnection(
-        readTargetOrg(args) ?? ctx.config.targetOrg,
-      );
+      const budget = await applyWriteGates(ctx, spec.name, spec.tier, org);
+      const write = await openWriteConnection(ctx, args);
 
       return spec.body({
         args,
@@ -155,6 +161,33 @@ export function defineWriteTool<S extends ZodRawShape>(
   };
 
   return defineTool(ctx, inner);
+}
+
+/**
+ * Gates 1 to 3, shared by both write runtimes.
+ *
+ * Extracted rather than duplicated because {@link defineConfirmedTool} needs the
+ * same three checks in the same order but must **not** take gate 4 — a preview
+ * that opened a write connection would be a side effect on a call whose entire
+ * promise is that it has none.
+ */
+async function applyWriteGates(
+  ctx: WriteToolContext,
+  toolName: string,
+  tier: SafetyTier.SideEffecting | SafetyTier.Mutating,
+  org: OrgSession,
+): Promise<{ headroom: ApiHeadroom | null; reason: string | null }> {
+  assertTierAllowed(toolName, tier, ctx.config.maxTier);
+  assertProductionWriteAllowed(org.identity, org.summary.alias, ctx.config.allowProductionWrite);
+
+  const budget = await readApiHeadroom(ctx, org);
+  if (budget.headroom?.exhausted === true) throw apiLimitExhausted(budget.headroom);
+  return budget;
+}
+
+/** Gate 4. Opened last, so a refused call never opens one. */
+function openWriteConnection(ctx: WriteToolContext, args: unknown): Promise<OrgWriteConnection> {
+  return ctx.writeProvider.getWriteConnection(readTargetOrg(args) ?? ctx.config.targetOrg);
 }
 
 /**
@@ -225,6 +258,226 @@ export function rateLimitExhausted(cause: unknown, headroom: ApiHeadroom | null)
 
 /** True when a failure is worth describing as a rate limit rather than an error. */
 export { isRateLimited };
+
+// --- The Tier 2 runtime ------------------------------------------------------
+
+/**
+ * What a tool's `plan` phase produces.
+ *
+ * Everything a human is being asked to approve is in `effects` and `summary`,
+ * because those two are what the confirmation token hashes. `draft` is whatever
+ * the tool needs to carry from planning into execution — resolved records, a
+ * normalised body — and is deliberately **not** hashed: it is a working value,
+ * and anything in it that matters to the approval belongs in an effect.
+ */
+export interface PlanDraft<D> {
+  kind: ChangePlanKind;
+  /** One line, readable by a human. Part of the hash. */
+  summary: string;
+  /** Itemised, never elided. Part of the hash. */
+  effects: ChangeEffect[];
+  reversible: boolean;
+  /** Carried into `preview` and `execute`. Not hashed. */
+  draft: D;
+  /** API calls the planning phase consumed. Counted, not estimated. */
+  apiCalls: number;
+}
+
+export interface ConfirmedPlanInput<A> {
+  args: A;
+  /**
+   * The org, with its **read** connection only.
+   *
+   * A plan may query and describe. It has no write member to reach for, which is
+   * what makes "the preview executes nothing" a property of the type rather than
+   * a claim about the code.
+   */
+  org: OrgSession;
+  ctx: WriteToolContext;
+  invocation: ToolInvocation;
+}
+
+export interface ConfirmedRenderInput<A, D> {
+  args: A;
+  org: OrgSession;
+  ctx: WriteToolContext;
+  plan: ChangePlan;
+  draft: D;
+  apiCalls: number;
+}
+
+export interface ConfirmedExecuteInput<A, D> {
+  args: A;
+  /** The org, now with its write connection. Reachable only from here. */
+  org: WriteOrgSession;
+  ctx: WriteToolContext;
+  invocation: ToolInvocation;
+  plan: ChangePlan;
+  draft: D;
+  /** Calls already spent by the planning phase, for the total in `meta`. */
+  apiCalls: number;
+}
+
+export interface ConfirmedToolSpec<S extends ZodRawShape, D> {
+  name: string;
+  title?: string;
+  description: string;
+  /** Must include `confirmationToken`; see `common.ts`. */
+  schema: S;
+  /** Reads the org and describes what would happen. Runs on every call. */
+  plan: (input: ConfirmedPlanInput<z.infer<z.ZodObject<S>>>) => Promise<PlanDraft<D>>;
+  /** Renders phase one. Synchronous: it has nothing left to ask the org. */
+  preview: (input: ConfirmedRenderInput<z.infer<z.ZodObject<S>>, D>) => ToolOutcome<unknown>;
+  /** Phase two. Called **only** after a token was consumed and matched. */
+  execute: (
+    input: ConfirmedExecuteInput<z.infer<z.ZodObject<S>>, D>,
+  ) => Promise<ToolOutcome<unknown>>;
+}
+
+/**
+ * Turns a Tier 2 spec into a registrable tool.
+ *
+ * ### Why a Tier 2 tool is three functions rather than one body
+ *
+ * This function is the **only** caller of `spec.execute`, and it calls it only
+ * after `confirmChangePlan` has returned. A tool cannot execute before it is
+ * confirmed because there is nowhere to put the code that would: its planning
+ * phase is handed an `OrgSession`, which has no write connection on it, and its
+ * execution phase is only ever invoked from here.
+ *
+ * That is the same move `ValidationDeployOptions.checkOnly: true` makes for
+ * `deploy_validate`. A comment saying "confirm first" does not fail builds.
+ *
+ * ### The order, and why it is this order
+ *
+ * 1. **Tier, production, API budget** — the same three gates every write tool
+ *    passes, in the same order, from the same function.
+ * 2. **Plan.** Reads the org. On *every* call, including the confirming one: the
+ *    plan being confirmed has to be recomputed from the arguments and the org as
+ *    they are now, or the confirmation would be checking a memory instead of a
+ *    fact.
+ * 3. **No token** → register the plan and return it. A successful call that did
+ *    nothing, which is what §8.5 asks for.
+ * 4. **Token** → consume it (single use, expiry, org binding) and compare it to
+ *    the plan just recomputed.
+ * 5. **Open the write connection**, and execute exactly once.
+ */
+export function defineConfirmedTool<S extends ZodRawShape, D>(
+  ctx: WriteToolContext,
+  spec: ConfirmedToolSpec<S, D>,
+): ToolDefinition {
+  const inner: ToolSpec<S> = {
+    name: spec.name,
+    tier: SafetyTier.Mutating,
+    ...(spec.title === undefined ? {} : { title: spec.title }),
+    description: spec.description,
+    schema: spec.schema,
+    async body({ args, org, invocation }) {
+      const budget = await applyWriteGates(ctx, spec.name, SafetyTier.Mutating, org);
+
+      const drafted = await spec.plan({ args, org, ctx, invocation });
+      const plan = createChangePlan(
+        {
+          kind: drafted.kind,
+          targetOrg: {
+            alias: org.summary.alias,
+            orgId18: org.orgId18,
+            isProduction: org.identity.isProduction,
+          },
+          summary: drafted.summary,
+          effects: drafted.effects,
+          reversible: drafted.reversible,
+        },
+        { now: ctx.now, processNonce: ctx.processNonce },
+      );
+
+      // Before a token exists for it. The runtime would refuse the envelope
+      // anyway, but by then the ledger would hold a confirmation for a plan
+      // nobody saw. An undelivered token is inert; it is still not a state
+      // this server should be in.
+      assertPlanFits(ctx, org.summary, plan);
+
+      const providedToken = readConfirmationToken(args);
+
+      if (providedToken === undefined) {
+        ctx.confirmations.issue(plan.confirmationToken, {
+          orgId18: org.orgId18,
+          alias: org.summary.alias,
+          kind: drafted.kind,
+          toolName: spec.name,
+          expiresAt: Date.parse(plan.expiresAt),
+        });
+        return spec.preview({
+          args,
+          org,
+          ctx,
+          plan,
+          draft: drafted.draft,
+          apiCalls: drafted.apiCalls,
+        });
+      }
+
+      confirmChangePlan({
+        registry: ctx.confirmations,
+        currentPlan: plan,
+        providedToken,
+        orgId18: org.orgId18,
+        alias: org.summary.alias,
+      });
+
+      const write = await openWriteConnection(ctx, args);
+
+      return spec.execute({
+        args,
+        org: { ...org, write, headroom: budget.headroom, headroomUnavailable: budget.reason },
+        ctx,
+        invocation,
+        plan,
+        draft: drafted.draft,
+        apiCalls: drafted.apiCalls,
+      });
+    },
+  };
+
+  return defineTool(ctx, inner);
+}
+
+/**
+ * A plan is refused whole rather than shortened. §8.5: a plan with an effect
+ * missing is not a plan.
+ *
+ * This is the plan on its own against the whole budget, so it is a necessary
+ * condition, not the runtime's final check: a plan that passes here can still be
+ * refused once the unknowns and the envelope are added, and the runtime's
+ * `RESULT_TOO_LARGE` covers that. What this guarantees is that a plan which
+ * could never fit is never issued a token.
+ *
+ * @throws SfMcpError `RESULT_TOO_LARGE`.
+ */
+function assertPlanFits(ctx: WriteToolContext, org: OrgSummary, plan: ChangePlan): void {
+  const needed = estimateTokens(plan) + metaReserveTokens(org);
+  if (needed <= ctx.config.maxResponseTokens) return;
+  throw new SfMcpError(
+    'RESULT_TOO_LARGE',
+    `This plan alone is about ${needed} tokens against a response budget of ${ctx.config.maxResponseTokens}, and a plan is never shortened — a plan with an effect missing is not a plan. Nothing has been issued or executed.`,
+    'Send fewer records or a shorter block and preview again, or restart the server with a larger --max-response-tokens.',
+  );
+}
+
+/**
+ * The confirmation token from parsed arguments.
+ *
+ * Read from the raw argument object rather than through the schema's inferred
+ * type so that this runtime does not have to constrain every Tier 2 tool's
+ * schema generic. The schema still declares the field — `confirmationTokenSchema`
+ * in `common.ts` — so a caller who sends the wrong type is refused by validation
+ * before reaching here.
+ */
+function readConfirmationToken(args: unknown): string | undefined {
+  if (typeof args !== 'object' || args === null) return undefined;
+  const value = (args as Record<string, unknown>)['confirmationToken'];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
 
 /**
  * The org alias from parsed arguments.

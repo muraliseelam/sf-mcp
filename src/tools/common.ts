@@ -21,6 +21,23 @@ export const targetOrgSchema = z
     'Org alias or username. Defaults to the server\u2019s --target-org, then to the Salesforce CLI target-org. An alias that is not authenticated is an error; it never falls back to the default org.',
   );
 
+/**
+ * The Tier 2 confirmation argument. §8.5.
+ *
+ * The description is written for the *model*, and it says the two things a model
+ * gets wrong here: that omitting the token is how you ask what would happen —
+ * not an error — and that the token is spent by the call it is presented to. A
+ * model that thinks a token is reusable will retry a refused confirmation
+ * instead of previewing again.
+ */
+export const confirmationTokenSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    'Omit this to preview: the call returns a plan of exactly what would happen, executes nothing, and hands back a confirmationToken. Pass that token back — unchanged, with the same arguments, against the same org — to execute. A token is valid for one call and five minutes, and is refused if anything about the plan has changed since you previewed it. Show the plan to the user before confirming.',
+  );
+
 export const cursorSchema = z
   .string()
   .min(1)

@@ -9,10 +9,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  SF_MCP_ERROR_CODES,
-  SfMcpError,
+  classifyOrgError,
   describeCause,
   isSfMcpError,
+  orgErrorCode,
+  SF_MCP_ERROR_CODES,
+  SfMcpError,
   upstreamError,
 } from '../../src/errors.js';
 
@@ -148,5 +150,105 @@ describe('describeCause', () => {
   it('describes an exotic type by name rather than coercing it', () => {
     expect(describeCause(Symbol('x'))).toBe('a value of type symbol');
     expect(describeCause(() => undefined)).toBe('a value of type function');
+  });
+});
+
+describe('classifyOrgError', () => {
+  function orgError(errorCode: string, message: string): Error {
+    return Object.assign(new Error(message), { errorCode, name: errorCode });
+  }
+
+  it("reads the code jsforce puts on the error, or its name, or the org's own wording", () => {
+    expect(orgErrorCode(orgError('INVALID_FIELD', "No such column 'X'"))).toBe('INVALID_FIELD');
+    expect(orgErrorCode(Object.assign(new Error('x'), { name: 'MALFORMED_ID' }))).toBe(
+      'MALFORMED_ID',
+    );
+    expect(orgErrorCode(new Error('The requested resource does not exist'))).toBe('NOT_FOUND');
+    expect(orgErrorCode(new Error("sObject type 'Foo__c' is not supported."))).toBe('INVALID_TYPE');
+    expect(orgErrorCode(new Error('Invalid ID or name: NoSuchTestClass'))).toBe('INVALID_INPUT');
+    // A SOAP fault code keeps its namespace prefix on the way through jsforce.
+    expect(
+      orgErrorCode(Object.assign(new Error('malformed id'), { errorCode: 'sf:MALFORMED_ID' })),
+    ).toBe('MALFORMED_ID');
+    // The Metadata API path: code as a message prefix, nothing on the error itself.
+    expect(orgErrorCode(new Error('MALFORMED_ID: malformed id 0Af000000000000AAA'))).toBe(
+      'MALFORMED_ID',
+    );
+    expect(orgErrorCode(new Error('something else'))).toBeUndefined();
+    expect(orgErrorCode('a string')).toBeUndefined();
+    expect(orgErrorCode(null)).toBeUndefined();
+  });
+
+  it('turns "no such thing" into NOT_FOUND with a remediation that names the lookup tools', () => {
+    const classified = classifyOrgError(
+      orgError('NOT_FOUND', 'The requested resource does not exist'),
+    );
+
+    expect(classified.code).toBe('NOT_FOUND');
+    expect(classified.message).toContain('NOT_FOUND');
+    expect(classified.message).toContain('The requested resource does not exist');
+    expect(classified.remediation).toContain('describe_object');
+    expect(classified.remediation).not.toContain('retry');
+  });
+
+  it('turns a malformed request into INVALID_ARGUMENT that says to fix the argument', () => {
+    for (const code of ['INVALID_FIELD', 'MALFORMED_ID', 'MALFORMED_QUERY', 'JSON_PARSER_ERROR']) {
+      const classified = classifyOrgError(orgError(code, 'detail'));
+      expect(classified.code).toBe('INVALID_ARGUMENT');
+      expect(classified.message).toContain(code);
+      expect(classified.remediation).toContain('Fix the argument');
+    }
+  });
+
+  it('keeps a permission refusal as UPSTREAM_ERROR but says it is about the user, not the org', () => {
+    const classified = classifyOrgError(orgError('INSUFFICIENT_ACCESS_OR_READONLY', 'nope'));
+
+    expect(classified.code).toBe('UPSTREAM_ERROR');
+    expect(classified.message).toContain('for the authenticated user');
+    expect(classified.remediation).toContain('permission set');
+  });
+
+  it('sends an expired session to re-authentication', () => {
+    const classified = classifyOrgError(
+      orgError('INVALID_SESSION_ID', 'Session expired or invalid'),
+    );
+
+    expect(classified.code).toBe('UPSTREAM_ERROR');
+    expect(classified.remediation).toContain('sf org login web');
+  });
+
+  it('sends a missing local path to --project-dir, not to the org', () => {
+    const classified = classifyOrgError(
+      new Error('C:\\work\\no-such-dir: File or folder not found'),
+    );
+
+    expect(classified.code).toBe('INVALID_ARGUMENT');
+    expect(classified.message).toContain('does not exist on the machine running this server');
+    expect(classified.remediation).toContain('--project-dir');
+    expect(classified.remediation).not.toContain('sf org display');
+  });
+
+  it('never renders an empty detail: an error with no message is described by name', () => {
+    expect(classifyOrgError(new Error('')).message).toBe(
+      'The org rejected or failed the request: the library gave no message (Error)',
+    );
+    expect(
+      classifyOrgError(Object.assign(new Error('   '), { errorCode: 'INVALID_SESSION_ID' }))
+        .message,
+    ).toContain('the library gave no message (INVALID_SESSION_ID)');
+  });
+
+  it('falls back to the generic reachability advice for an unrecognised failure', () => {
+    for (const cause of [
+      new Error('INVALID_CROSS_REFERENCE_KEY'),
+      'a string',
+      { odd: true },
+      null,
+    ]) {
+      const classified = classifyOrgError(cause);
+      expect(classified.code).toBe('UPSTREAM_ERROR');
+      expect(classified.message).toContain('rejected or failed');
+      expect(classified.remediation).toContain('sf org display');
+    }
   });
 });

@@ -1,9 +1,10 @@
 /**
  * The safety model. DESIGN.md §8.1, §8.2, §8.5, failure-table rows 5, 17–19.
  *
- * Q1, as decided: v1 registers no Tier 2 tool. The two-phase machinery below is
- * therefore tested without a caller — deliberately, so the write path is
- * reviewable before it is reachable.
+ * The two-phase machinery was built and tested here before any tool could reach
+ * it. The Tier 2 tools now do (see `mutatingTools.test.ts`); this file keeps the
+ * gate's own contract, caller-free, so a change to the gate is argued for here
+ * rather than discovered through a tool.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -13,17 +14,22 @@ import {
   SafetyTier,
   SAFETY_TIERS,
   flagForTier,
+  flagsForTier,
   isTierEnabled,
   tierName,
 } from '../../src/safety/tiers.js';
 import {
+  CONFIRMATION_MEMORY_MS,
   CONFIRMATION_TTL_MS,
+  ConfirmationRegistry,
   assertProductionWriteAllowed,
   assertTierAllowed,
   computeConfirmationToken,
+  confirmChangePlan,
   createChangePlan,
   createProcessNonce,
   verifyConfirmation,
+  type ConfirmationRecord,
   type PlanInput,
 } from '../../src/safety/writeGate.js';
 import {
@@ -62,10 +68,18 @@ describe('tiers', () => {
     expect(isTierEnabled(SafetyTier.Mutating, SafetyTier.SideEffecting)).toBe(false);
   });
 
-  it('names the flag that would enable each tier', () => {
+  it('names the flag that distinguishes each tier', () => {
     expect(flagForTier(SafetyTier.Read)).toBeNull();
     expect(flagForTier(SafetyTier.SideEffecting)).toBe('--allow-write');
-    expect(flagForTier(SafetyTier.Mutating)).toBe('--allow-write');
+    expect(flagForTier(SafetyTier.Mutating)).toBe('--allow-mutating');
+  });
+
+  it('names every flag a tier needs, in the order they would be typed', () => {
+    // Tier 2 needs both. An instruction naming only --allow-mutating would send
+    // someone to a server that refuses to start.
+    expect(flagsForTier(SafetyTier.Read)).toEqual([]);
+    expect(flagsForTier(SafetyTier.SideEffecting)).toEqual(['--allow-write']);
+    expect(flagsForTier(SafetyTier.Mutating)).toEqual(['--allow-write', '--allow-mutating']);
   });
 
   it('names each tier for error text', () => {
@@ -222,7 +236,7 @@ describe('two-phase confirmation (§8.5)', () => {
     const plan = createChangePlan(planInput, deps);
 
     expect(() =>
-      verifyConfirmation({ currentPlan: plan, providedToken: plan.confirmationToken, now: NOW }),
+      verifyConfirmation({ currentPlan: plan, providedToken: plan.confirmationToken }),
     ).not.toThrow();
   });
 
@@ -230,7 +244,7 @@ describe('two-phase confirmation (§8.5)', () => {
     const plan = createChangePlan(planInput, deps);
 
     try {
-      verifyConfirmation({ currentPlan: plan, providedToken: undefined, now: NOW });
+      verifyConfirmation({ currentPlan: plan, providedToken: undefined });
       expect.unreachable('should have thrown');
     } catch (cause) {
       const error = cause as SfMcpError;
@@ -240,20 +254,42 @@ describe('two-phase confirmation (§8.5)', () => {
     }
   });
 
-  it('refuses an expired confirmation', () => {
+  it('refuses an expired confirmation — through the ledger, the only place expiry can be decided', () => {
+    // The shipped check compared `currentPlan.expiresAt` against now. But
+    // `currentPlan` is recomputed at confirmation time, so its expiry was always
+    // five minutes in the future and the check could never fire; and the token
+    // carries no issue time (`expiresAt` is outside the hash), so nothing about
+    // a returned token said when it was issued. Only a ledger that remembers
+    // when it handed a token out can answer this — see `ConfirmationRegistry`.
     const plan = createChangePlan(planInput, deps);
+    let now = NOW;
+    const registry = new ConfirmationRegistry({ now: () => now });
+    registry.issue(plan.confirmationToken, recordFor());
 
+    now = NOW + CONFIRMATION_TTL_MS + 1;
     try {
-      verifyConfirmation({
+      confirmChangePlan({
+        registry,
         currentPlan: plan,
         providedToken: plan.confirmationToken,
-        now: NOW + CONFIRMATION_TTL_MS + 1,
+        orgId18: planInput.targetOrg.orgId18,
+        alias: planInput.targetOrg.alias,
       });
       expect.unreachable('should have thrown');
     } catch (cause) {
       expect((cause as SfMcpError).code).toBe('CONFIRMATION_EXPIRED');
     }
   });
+
+  function recordFor(): ConfirmationRecord {
+    return {
+      orgId18: planInput.targetOrg.orgId18,
+      alias: planInput.targetOrg.alias,
+      kind: 'deploy',
+      toolName: 'deploy_validate',
+      expiresAt: NOW + CONFIRMATION_TTL_MS,
+    };
+  }
 
   it('row 19: refuses a token issued for a different set of effects', () => {
     // A model must not be able to preview a one-class deploy and then execute a
@@ -272,7 +308,6 @@ describe('two-phase confirmation (§8.5)', () => {
       verifyConfirmation({
         currentPlan: enlarged,
         providedToken: previewed.confirmationToken,
-        now: NOW,
       });
       expect.unreachable('should have thrown');
     } catch (cause) {
@@ -316,5 +351,194 @@ describe('two-phase confirmation (§8.5)', () => {
 
   it('mints a distinct nonce per process', () => {
     expect(createProcessNonce()).not.toBe(createProcessNonce());
+  });
+});
+
+describe('the confirmation ledger (§8.5)', () => {
+  const ORG = { orgId18: '00D000000000001AAA', alias: 'uat' };
+  const OTHER = { orgId18: '00D000000000002AAA', alias: 'prod' };
+
+  function record(overrides: Partial<ConfirmationRecord> = {}): ConfirmationRecord {
+    return {
+      orgId18: ORG.orgId18,
+      alias: ORG.alias,
+      kind: 'dml',
+      toolName: 'dml_records',
+      expiresAt: NOW + CONFIRMATION_TTL_MS,
+      ...overrides,
+    };
+  }
+
+  function ledger(options: { maxLive?: number } = {}) {
+    let now = NOW;
+    const registry = new ConfirmationRegistry({
+      now: () => now,
+      ...(options.maxLive === undefined ? {} : { maxLive: options.maxLive }),
+    });
+    return {
+      registry,
+      advance: (ms: number) => {
+        now += ms;
+      },
+    };
+  }
+
+  function refusal(act: () => unknown): SfMcpError {
+    try {
+      act();
+    } catch (cause) {
+      return cause as SfMcpError;
+    }
+    return expect.unreachable('should have thrown');
+  }
+
+  it('accepts an issued token exactly once', () => {
+    const { registry } = ledger();
+    registry.issue('t1', record());
+
+    expect(registry.consume({ token: 't1', ...ORG })).toMatchObject({ toolName: 'dml_records' });
+
+    const again = refusal(() => registry.consume({ token: 't1', ...ORG }));
+    expect(again.code).toBe('CONFIRMATION_MISMATCH');
+    expect(again.message).toContain('already been used');
+    expect(again.message).toContain('Nothing has been executed');
+  });
+
+  it('refuses a token it never issued, and says that rather than "mismatch"', () => {
+    const { registry } = ledger();
+
+    const error = refusal(() => registry.consume({ token: 'never-issued', ...ORG }));
+
+    expect(error.code).toBe('CONFIRMATION_MISMATCH');
+    expect(error.message).toContain('not issued by this server');
+  });
+
+  it('refuses a token past its five minutes, and spends it in the refusing', () => {
+    const { registry, advance } = ledger();
+    registry.issue('t1', record());
+    advance(CONFIRMATION_TTL_MS + 1);
+
+    expect(refusal(() => registry.consume({ token: 't1', ...ORG })).code).toBe(
+      'CONFIRMATION_EXPIRED',
+    );
+    // Presenting spends, whatever the outcome: the second refusal is "used".
+    expect(refusal(() => registry.consume({ token: 't1', ...ORG })).message).toContain(
+      'already been used',
+    );
+  });
+
+  it('accepts a token one millisecond before expiry', () => {
+    const { registry, advance } = ledger();
+    registry.issue('t1', record());
+    advance(CONFIRMATION_TTL_MS - 1);
+
+    expect(() => registry.consume({ token: 't1', ...ORG })).not.toThrow();
+  });
+
+  it('refuses a token against a different org, naming both orgs', () => {
+    const { registry } = ledger();
+    registry.issue('t1', record());
+
+    const error = refusal(() => registry.consume({ token: 't1', ...OTHER }));
+
+    expect(error.code).toBe('CONFIRMATION_MISMATCH');
+    expect(error.message).toContain('"uat" (00D000000000001AAA)');
+    expect(error.message).toContain('"prod" (00D000000000002AAA)');
+    expect(error.remediation).toContain('"prod"');
+    // And it is spent: the right org cannot use it either now.
+    expect(refusal(() => registry.consume({ token: 't1', ...ORG })).message).toContain(
+      'already been used',
+    );
+  });
+
+  it('forgets spent and expired tokens once even "already used" would be stale', () => {
+    const { registry, advance } = ledger();
+    registry.issue('t1', record());
+    registry.consume({ token: 't1', ...ORG });
+    advance(CONFIRMATION_TTL_MS + CONFIRMATION_MEMORY_MS + 1);
+
+    expect(refusal(() => registry.consume({ token: 't1', ...ORG })).message).toContain(
+      'not issued by this server',
+    );
+    expect(registry.liveCount).toBe(0);
+  });
+
+  it('bounds live confirmations, evicting the oldest', () => {
+    const { registry } = ledger({ maxLive: 2 });
+    registry.issue('a', record());
+    registry.issue('b', record());
+    registry.issue('c', record());
+
+    expect(registry.liveCount).toBe(2);
+    expect(refusal(() => registry.consume({ token: 'a', ...ORG })).message).toContain('not issued');
+    expect(() => registry.consume({ token: 'c', ...ORG })).not.toThrow();
+  });
+
+  describe('confirmChangePlan', () => {
+    const deps = { now: () => NOW, processNonce: 'test-nonce' };
+    const planInput: PlanInput = {
+      kind: 'dml',
+      targetOrg: { ...ORG, isProduction: false },
+      summary: 'update 1 Account record in "uat"',
+      effects: [{ verb: 'update', target: 'Account:001000000000001AAA' }],
+      reversible: false,
+    };
+
+    it('treats no token as the request for a preview', () => {
+      const { registry } = ledger();
+      const plan = createChangePlan(planInput, deps);
+
+      const error = refusal(() =>
+        confirmChangePlan({ registry, currentPlan: plan, providedToken: undefined, ...ORG }),
+      );
+
+      expect(error.code).toBe('CONFIRMATION_REQUIRED');
+      expect(registry.liveCount).toBe(0);
+    });
+
+    it('returns normally exactly once for a matching, issued, live token', () => {
+      const { registry } = ledger();
+      const plan = createChangePlan(planInput, deps);
+      registry.issue(plan.confirmationToken, record());
+
+      const input = { registry, currentPlan: plan, providedToken: plan.confirmationToken, ...ORG };
+      expect(() => confirmChangePlan(input)).not.toThrow();
+      expect(refusal(() => confirmChangePlan(input)).message).toContain('already been used');
+    });
+
+    it('consumes before comparing, so a token presented against a changed plan is spent', () => {
+      const { registry } = ledger();
+      const previewed = createChangePlan(planInput, deps);
+      registry.issue(previewed.confirmationToken, record());
+      const enlarged = createChangePlan(
+        {
+          ...planInput,
+          effects: [...planInput.effects, { verb: 'delete', target: 'Account:001000000000002AAA' }],
+        },
+        deps,
+      );
+
+      const error = refusal(() =>
+        confirmChangePlan({
+          registry,
+          currentPlan: enlarged,
+          providedToken: previewed.confirmationToken,
+          ...ORG,
+        }),
+      );
+
+      expect(error.code).toBe('CONFIRMATION_MISMATCH');
+      // The original plan cannot be confirmed with it now either.
+      expect(
+        refusal(() =>
+          confirmChangePlan({
+            registry,
+            currentPlan: previewed,
+            providedToken: previewed.confirmationToken,
+            ...ORG,
+          }),
+        ).message,
+      ).toContain('already been used');
+    });
   });
 });

@@ -43,6 +43,11 @@ export default class McpStart extends SfCommand<void> {
       summary: 'Enable side-effecting tools (deploy_validate, run_apex_tests).',
       default: false,
     }),
+    'allow-mutating': Flags.boolean({
+      summary:
+        'Enable mutating tools (execute_anonymous_apex, dml_records). Requires --allow-write. Every call needs two-phase confirmation.',
+      default: false,
+    }),
     'allow-production-write': Flags.boolean({
       summary: 'Permit writes when the org is production. Requires --allow-write.',
       default: false,
@@ -122,6 +127,7 @@ type StartFlags = {
   'target-org'?: string | undefined;
   'api-version'?: string | undefined;
   'allow-write': boolean;
+  'allow-mutating': boolean;
   'allow-production-write': boolean;
   'max-response-tokens': number;
   'project-dir'?: string | undefined;
@@ -138,6 +144,7 @@ export function toArgv(flags: StartFlags): string[] {
   const argv: string[] = ['--max-response-tokens', String(flags['max-response-tokens'])];
 
   if (flags['allow-write']) argv.push('--allow-write');
+  if (flags['allow-mutating']) argv.push('--allow-mutating');
   if (flags['allow-production-write']) argv.push('--allow-production-write');
   if (flags.telemetry) argv.push('--telemetry');
   if (flags['telemetry-print']) argv.push('--telemetry-print');

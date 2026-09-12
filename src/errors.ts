@@ -101,6 +101,171 @@ export function upstreamError(operation: string, cause: unknown, remediation: st
 }
 
 /**
+ * What an org error becomes before it reaches a model.
+ *
+ * Found in the first real-org run: every org refusal was rendered as
+ * `UPSTREAM_ERROR` with "check the org is reachable, then retry" — for a
+ * misspelled object, a field that does not exist, a malformed id. Each of those
+ * is fixed by changing the argument, not by retrying, and a remediation that
+ * says "retry" sends a model in circles. So the org's own error code, which
+ * jsforce puts on `errorCode` (and `name`), decides the code and the
+ * remediation here.
+ *
+ * The sets are deliberately short and only hold codes whose meaning is
+ * unambiguous. `INVALID_CROSS_REFERENCE_KEY`, for instance, can mean a wrong id
+ * *or* a record the user cannot see, so it stays generic.
+ */
+export interface OrgErrorClassification {
+  code: SfMcpErrorCode;
+  message: string;
+  remediation: string;
+}
+
+/** The thing named does not exist in this org. */
+const ORG_NOT_FOUND_CODES: ReadonlySet<string> = new Set([
+  'NOT_FOUND',
+  'INVALID_TYPE',
+  'ENTITY_IS_DELETED',
+  'INVALID_INPUT',
+]);
+
+/** The request was well-formed for us and malformed for the org. */
+const ORG_INVALID_ARGUMENT_CODES: ReadonlySet<string> = new Set([
+  'INVALID_FIELD',
+  'MALFORMED_QUERY',
+  'INVALID_QUERY_FILTER_OPERATOR',
+  'MALFORMED_ID',
+  'INVALID_FIELD_FOR_INSERT_UPDATE',
+  'INVALID_TYPE_ON_FIELD_IN_RECORD',
+  'STRING_TOO_LONG',
+  'JSON_PARSER_ERROR',
+  'REQUIRED_FIELD_MISSING',
+  'INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST',
+]);
+
+/** The authenticated user is not allowed to do this. */
+const ORG_ACCESS_CODES: ReadonlySet<string> = new Set([
+  'INSUFFICIENT_ACCESS',
+  'INSUFFICIENT_ACCESS_OR_READONLY',
+  'INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY',
+  'API_DISABLED_FOR_ORG',
+]);
+
+/** The session is no longer usable. */
+const ORG_SESSION_CODES: ReadonlySet<string> = new Set([
+  'INVALID_SESSION_ID',
+  'INVALID_LOGIN',
+  'INVALID_OPERATION_WITH_EXPIRED_PASSWORD',
+]);
+
+/**
+ * Message texts the org uses for the cases above when no code reaches us — the
+ * SOAP and Metadata paths surface only the text. Each pattern is the org's own
+ * wording, verbatim from a real response.
+ */
+const ORG_MESSAGE_PATTERNS: readonly { pattern: RegExp; code: string }[] = [
+  { pattern: /The requested resource does not exist/i, code: 'NOT_FOUND' },
+  { pattern: /sObject type '[^']*' is not supported/i, code: 'INVALID_TYPE' },
+  { pattern: /Invalid ID or name:/i, code: 'INVALID_INPUT' },
+  { pattern: /No such column '/i, code: 'INVALID_FIELD' },
+  { pattern: /malformed id/i, code: 'MALFORMED_ID' },
+  // Not the org at all: source-deploy-retrieve could not find a local path.
+  // Rendering this as "check the org is reachable" sent the first real-org run
+  // to the wrong place entirely.
+  { pattern: /File or folder not found/i, code: 'LOCAL_PATH_NOT_FOUND' },
+];
+
+/**
+ * The code as the org spells it. jsforce carries SOAP fault codes with their
+ * namespace prefix (`sf:MALFORMED_ID`); the REST path has none.
+ */
+function bareCode(code: string): string {
+  return code.replace(/^[A-Za-z]+:/, '');
+}
+
+/** The org's own error code, or `undefined` when the failure did not carry one. */
+export function orgErrorCode(cause: unknown): string | undefined {
+  if (typeof cause !== 'object' || cause === null) return undefined;
+  const record = cause as { errorCode?: unknown; name?: unknown; message?: unknown };
+  if (typeof record.errorCode === 'string' && record.errorCode.length > 0) {
+    return bareCode(record.errorCode);
+  }
+  // jsforce sets `name` to the code as well; a generic `Error` says "Error".
+  if (typeof record.name === 'string' && /^[A-Z][A-Z0-9_]{3,}$/.test(record.name)) {
+    return record.name;
+  }
+  if (typeof record.message === 'string') {
+    // The Metadata API path surfaces the code only as a "CODE: text" prefix.
+    const prefixed = /^([A-Z][A-Z0-9_]{3,}): /.exec(record.message);
+    if (prefixed?.[1] !== undefined) return prefixed[1];
+    for (const { pattern, code } of ORG_MESSAGE_PATTERNS) {
+      if (pattern.test(record.message)) return code;
+    }
+  }
+  return undefined;
+}
+
+export function classifyOrgError(cause: unknown): OrgErrorClassification {
+  const code = orgErrorCode(cause);
+  // A library can reject with an Error whose message is empty. Rendering that
+  // as "failed the request: " and nothing else tells a model less than the
+  // error's own name would. Seen once in the first real-org run, on a Dev Hub
+  // whose session was being refreshed.
+  const described = describeCause(cause);
+  const detail =
+    described.trim().length > 0
+      ? described
+      : `the library gave no message (${code ?? (cause instanceof Error ? cause.name : typeof cause)})`;
+
+  if (code === 'LOCAL_PATH_NOT_FOUND') {
+    return {
+      code: 'INVALID_ARGUMENT',
+      message: `A local path does not exist on the machine running this server: ${detail}`,
+      remediation:
+        'sourcePath is resolved on the machine running this server, inside --project-dir. Pass a path that exists there, or restart the server with --project-dir pointing at your checkout.',
+    };
+  }
+  if (code !== undefined && ORG_NOT_FOUND_CODES.has(code)) {
+    return {
+      code: 'NOT_FOUND',
+      message: `The org has no such thing (${code}): ${detail}`,
+      remediation:
+        'Names are API names and are case-sensitive. describe_object lists an object and its fields, list_metadata lists components by type, list_apex_classes lists classes, and soql_query finds record ids.',
+    };
+  }
+  if (code !== undefined && ORG_INVALID_ARGUMENT_CODES.has(code)) {
+    return {
+      code: 'INVALID_ARGUMENT',
+      message: `The org rejected the request as malformed (${code}): ${detail}`,
+      remediation:
+        'Fix the argument the org named and call again. describe_object gives the API name and type of every field; record ids are 15 or 18 characters.',
+    };
+  }
+  if (code !== undefined && ORG_ACCESS_CODES.has(code)) {
+    return {
+      code: 'UPSTREAM_ERROR',
+      message: `The org refused this for the authenticated user (${code}): ${detail}`,
+      remediation:
+        'This user lacks permission for the operation. Grant it through a profile or permission set, or authenticate a user who has it with `sf org login web --alias <alias>` and pass that alias as targetOrg.',
+    };
+  }
+  if (code !== undefined && ORG_SESSION_CODES.has(code)) {
+    return {
+      code: 'UPSTREAM_ERROR',
+      message: `The org session is no longer usable (${code}): ${detail}`,
+      remediation:
+        'Re-authenticate with `sf org login web --alias <alias>` and call again. This server holds no credentials of its own and cannot refresh a login the CLI cannot.',
+    };
+  }
+  return {
+    code: 'UPSTREAM_ERROR',
+    message: `The org rejected or failed the request: ${detail}`,
+    remediation:
+      'Check the org is reachable with `sf org display`, then retry. If the session expired, run `sf org login web --alias <alias>`.',
+  };
+}
+
+/**
  * Salesforce libraries reject with an `Error` most of the time, but not always.
  * A plain object coerces to "[object Object]", which tells a model nothing, so
  * anything that is not an Error is described rather than coerced.

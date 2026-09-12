@@ -28,6 +28,8 @@ Usage
 
 Safety
   --allow-write                 enable side-effecting tools (deploy_validate, run_apex_tests)
+  --allow-mutating              enable mutating tools (execute_anonymous_apex, dml_records);
+                                needs --allow-write, and every call needs confirmation
   --allow-production-write      permit writes when the org is production (needs --allow-write)
 
 Context

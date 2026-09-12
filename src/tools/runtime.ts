@@ -24,7 +24,7 @@ import {
   estimateTokensOfJson,
   utf8Bytes,
 } from '../context/budget.js';
-import { SfMcpError, isSfMcpError } from '../errors.js';
+import { classifyOrgError, isSfMcpError, SfMcpError } from '../errors.js';
 import type { SafetyTier } from '../safety/tiers.js';
 import type { OrgConnection, OrgLimit, OrgProvider } from '../salesforce/orgProvider.js';
 import { INERT_INVOCATION, type ToolDefinition, type ToolInvocation } from '../server/registry.js';
@@ -510,13 +510,11 @@ function readCachedLimits(
  */
 export function toSfMcpError(cause: unknown): SfMcpError {
   if (isSfMcpError(cause)) return cause;
-  const detail = cause instanceof Error ? cause.message : String(cause);
-  return new SfMcpError(
-    'UPSTREAM_ERROR',
-    `The org rejected or failed the request: ${detail}`,
-    'Check the org is reachable with `sf org display`, then retry. If the session expired, run `sf org login web --alias <alias>`.',
-    cause,
-  );
+  // The org's own error code decides whether this is "fix your argument",
+  // "no such thing", "not permitted" or "the org is unwell" — see
+  // `classifyOrgError`. Before it, all four rendered as "retry".
+  const classified = classifyOrgError(cause);
+  return new SfMcpError(classified.code, classified.message, classified.remediation, cause);
 }
 
 function record(
