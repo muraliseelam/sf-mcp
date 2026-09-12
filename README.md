@@ -3,8 +3,9 @@
 An MCP server that lets an LLM agent work with a Salesforce org without handing it your
 credentials and without any single answer being able to fill its context window.
 
-> **Status: 0.1.1, published to npm as `sf-mcp-server`** (binaries `sf-mcp-server` and
-> `sf-mcp`). `npm run check` is green — 27 files, 800 tests — and every tool has been driven
+> **Status: 0.1.3, published to npm as `sf-mcp-server`.** 0.1.0 through 0.1.2 did not
+> start on Windows when an MCP client launched them; see
+> [First launch](#first-launch-read-this-before-configuring-a-client). `npm run check` is green — 27 files, 800 tests — and every tool has been driven
 > against a real org over a real MCP handshake: [`docs/ORG-VALIDATION.md`](docs/ORG-VALIDATION.md)
 > is the transcript, [`docs/USER-TESTING.md`](docs/USER-TESTING.md) the four-persona,
 > four-round bug hunt, the twenty-developer round against the published 0.1.0, and their
@@ -51,9 +52,39 @@ Requires Node ≥ 22.19 (jsforce's HTTP client, undici 8, runs on nothing older 
 0.1.1 claimed 20.11 and were wrong) and an org the Salesforce CLI can already resolve — check
 with `sf org list`. If the CLI cannot reach your org, neither can this: it implements no login of its own.
 
-On Windows, 0.1.0 did not start when an MCP client spawned `npx -y sf-mcp-server`: npm could
-not run a package whose only bin was named differently from the package. 0.1.1 adds a bin
-named `sf-mcp-server`, and the install block above is what was verified.
+### First launch: read this before configuring a client
+
+Two things bite on first use, and one of them is not this package's fault.
+
+**The first `npx` launch takes about 97 seconds.** It downloads and installs 378 packages —
+the Salesforce CLI libraries this server deliberately reuses rather than reimplementing.
+Measured on the machine described under [Measured numbers](#measured-numbers): 96.9 s cold,
+5.2 s once the npx cache is warm. The MCP SDK's default startup timeout is 60 seconds, so a
+client configured with `npx` will time out the very first time and work every time after.
+
+Warm the cache once, before you configure the client:
+
+```bash
+npx -y sf-mcp-server --help
+```
+
+Or avoid `npx` at startup altogether, which is what I would do for a server you use daily:
+
+```bash
+npm install -g sf-mcp-server
+```
+
+```json
+{ "mcpServers": { "salesforce": { "command": "sf-mcp-server", "args": [] } } }
+```
+
+**On Windows, 0.1.0 to 0.1.2 failed with `'sf-mcp' is not recognized`.** `npx <package>`
+does not run "the package"; it resolves a single bin name and runs that. When every bin
+entry points at the same file, npm returns the _first_ key rather than the one matching the
+package name. Those versions declared `sf-mcp` first, so npx tried to run `sf-mcp`
+regardless of what was typed. 0.1.3 declares exactly one bin, `sf-mcp-server`, and a test
+(`test/unit/packaging.test.ts`) runs npm's own rule against the manifest so the shape cannot
+regress.
 
 Client config, the whole thing:
 
