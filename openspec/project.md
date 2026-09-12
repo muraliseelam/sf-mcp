@@ -164,8 +164,9 @@ expiry → `CONFIRMATION_EXPIRED`, absent → `CONFIRMATION_REQUIRED`.
   design (50,000 rows in real 2,000-row batches, a 900-field describe, a 10,000-component
   listing, three real errors behind 4,000 successes).
 - **Commits:** Conventional Commits, semantic-release compatible, breaking changes with `!`
-  and a `BREAKING CHANGE:` footer. Each commit carries the trailer:
-  `Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>`
+  and a `BREAKING CHANGE:` footer. **No AI attribution**: no `Co-authored-by` trailer naming
+  an assistant, no session links, no generated-by lines in code or docs. The author is the
+  person who reviewed and committed the change.
 - **Salesforce:** `sf` CLI v2 plugin architecture (`@salesforce/sf-plugins-core`), never
   sfdx v7 style. `@salesforce/core` for auth, `jsforce` for Metadata/Tooling API. Support
   source-tracked **and** non-tracked orgs. Design for 10,000+ components and 5,000+ Apex

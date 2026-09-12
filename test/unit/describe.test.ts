@@ -2,7 +2,8 @@
  * Describe shaping and field ranking. DESIGN.md §7.4.
  *
  * These functions were only ever exercised through `describe_object`, which
- * reaches the common paths and none of the edges. The project standards ask for a unit test
+ * reaches the common paths and none of the edges. The project conventions
+ * (`openspec/project.md`) ask for a unit test
  * per exported function, and the edges here are the ones that decide *what
  * survives truncation* on a 900-field object — so they are worth testing
  * directly rather than through a tool that might stop calling them.
