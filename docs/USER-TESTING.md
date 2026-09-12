@@ -122,7 +122,8 @@ a compile failure and a runtime failure through to the org, which came back as
 `nextStep` text.
 
 Round 2 verdicts: A — would adopt from a clone; still cannot install from npm (the rename
-is applied in this tree and waits on the first publish). B — would adopt over stdio and HTTP.
+was applied in this tree; 0.1.0 was published as `sf-mcp-server` on 2026-09-12, after this
+round). B — would adopt over stdio and HTTP.
 C — would adopt, including the write tier, for a sandbox. D — one more round on the gate.
 
 ## Round 3 — the edges

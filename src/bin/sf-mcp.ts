@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `npx sf-mcp` — the primary front door.
+ * `npx sf-mcp-server` — the primary front door.
  *
  * Parses flags, builds the server, attaches a transport. No logic of its own:
  * everything below `buildServer` is shared with `sf mcp start`, which is what
@@ -24,7 +24,7 @@ const VERSION = '0.1.0';
 const HELP = `sf-mcp — Salesforce MCP server
 
 Usage
-  npx sf-mcp [flags]
+  npx sf-mcp-server [flags]
 
 Safety
   --allow-write                 enable side-effecting tools (deploy_validate, run_apex_tests)

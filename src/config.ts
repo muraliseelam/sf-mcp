@@ -5,7 +5,7 @@
  * `process` nor the filesystem, so every rule below is a unit test rather than a
  * spawned process.
  *
- * Both front doors (`npx sf-mcp` and `sf mcp start`) call this, which is what
+ * Both front doors (`npx sf-mcp-server` and `sf mcp start`) call this, which is what
  * keeps "two front doors, one binary" true rather than aspirational.
  */
 

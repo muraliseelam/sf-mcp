@@ -29,4 +29,6 @@
 `README.md`, `LICENSE` and `package.json` only (`messages` removed from `files`;
 `oclif.manifest.json` is generated on install). Not done: semantic-release configuration
 (2.x), the committed packaging check (3.1), the VERSION assertion (3.2), the credential
-search (3.4). Nothing has been published, tagged or released.
+search (3.4). **0.1.0 was published by hand on 2026-09-12** (`npm view sf-mcp-server version`
+→ `0.1.0`; registry shasum equal to a local `npm pack`), so 4.2 is superseded and 4.3 no
+longer holds: a release exists, made manually, with no tag.

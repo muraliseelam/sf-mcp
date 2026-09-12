@@ -9,7 +9,13 @@ The entries below are written by hand until then.
 The server registers nine Tier 0 read tools, two Tier 1 tools behind `--allow-write`, two
 Tier 2 tools behind `--allow-write --allow-mutating`, and three resources, over stdio or
 HTTP. Every tool has been driven against a real org (`docs/ORG-VALIDATION.md`). The package
-is named `sf-mcp-server`; nothing is published yet.
+is named `sf-mcp-server`.
+
+## 0.1.0 — 2026-09-12
+
+First release, published by hand from the commit below after the history rewrite that
+removed every AI attribution trailer. Everything under "Unreleased" above describes this
+version; the heading is kept until semantic-release takes over the file.
 
 ### Added
 

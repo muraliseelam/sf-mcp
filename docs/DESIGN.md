@@ -861,7 +861,7 @@ and §17 for the gate defect that completing them found.
 belongs to another project on npm (`sf-mcp@1.3.2`, a wrapper around the `sf` CLI). The
 `@muraliseelam` scope is not available to this npm login (`npm org ls muraliseelam` → 403).
 `npm view sf-mcp-server` returned E404 on 2026-09-11. The binary stays `sf-mcp` and the
-`sf` plugin ships from the same package. Nothing is published yet.
+`sf` plugin ships from the same package. 0.1.0 was published on 2026-09-12.
 
 **Q3. ANSWERED 2026-09-12 — keep `@salesforce/apex-node`.** `execute_anonymous_apex` uses
 its `ExecuteService`, which is the SOAP call that returns the debug log; the Tooling REST
