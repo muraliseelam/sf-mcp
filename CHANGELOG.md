@@ -17,6 +17,10 @@ The entries below are written by hand until then.
   `node:util`, which Node added in 20.12. The gate now runs on Node 22, and a second job
   proves the runtime floor by building the server on 20.11 and answering an MCP initialize
   over stdio with no org configured.
+- **The Node floor was wrong.** `engines.node` said ≥ 20.11; the first run of the built
+  server on 20.11 died at startup (`markAsUncloneable is not a function`) because jsforce
+  3.10 depends on undici 8, whose own floor is Node ≥ 22.19.0. `engines`, the README, and
+  CI's floor job now say 22.19.0.
 
 ## 0.1.1 — 2026-09-12
 

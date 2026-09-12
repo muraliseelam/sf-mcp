@@ -763,7 +763,8 @@ Weekly downloads measured from the npm registry on **2026-09-06**.
 | `zod`                                | 4.5.4   | 246.7M    | tool schemas                                                                                                                                                                        |
 | `fast-xml-parser`                    | 5.11.1  | 57.8M     | Flow XML                                                                                                                                                                            |
 
-Runtime deps: 8. Node ≥ 20 (global `fetch`, so no HTTP client dep).
+Runtime deps: 8. Node ≥ 22.19 — set by undici 8, which jsforce 3.10 depends on; the design
+first said ≥ 20, and the first CI run of the built server on 20.11 disproved it (§17).
 Dev: `vitest` 5.0.0 (92.7M), `typescript`, `eslint` + `@typescript-eslint`, `prettier`,
 `tsup`. All dev deps pinned exactly.
 
@@ -924,4 +925,5 @@ Found later, while completing the Tier 2 tools and running against a real org:
 | §8.5 | Nothing prevented presenting the same token twice                                        | The token is a pure function of the plan; the ledger consumes it on first presentation                                                                                                                                           |
 | §9.3 | A Flow's start is `<start><connector>`                                                   | Flows saved before that element existed, including every `sfdc_default_` flow Salesforce ships, name the first element in `<startElementReference>`                                                                              |
 | §9.3 | A connector to a lower-numbered step is a loop                                           | Only an edge to an ancestor on the traversal path is a loop; a join in a diamond is not                                                                                                                                          |
+| §12  | Node ≥ 20                                                                                | jsforce 3.10 → undici 8, whose `engines` is Node ≥ 22.19.0; the built server does not start on 20.11 (`markAsUncloneable is not a function`)                                                                                     |
 | §11  | Every org failure becomes `UPSTREAM_ERROR` with "check the org is reachable, then retry" | The org's own code says whether the fix is the argument (`INVALID_ARGUMENT`), the name (`NOT_FOUND`), the user's permissions or the session; `classifyOrgError` renders each                                                     |
