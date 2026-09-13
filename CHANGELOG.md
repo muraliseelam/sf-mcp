@@ -6,6 +6,10 @@ The entries below are written by hand until then.
 
 ## 0.1.3 — unreleased
 
+Ten further developer scenarios, this time against 0.1.3 rather than a published version
+(`docs/USER-TESTING.md`, round 6). Nine passed; the one failure was in this repository's own
+documentation.
+
 ### Fixed
 
 - **`npx -y sf-mcp-server` still did not start on Windows.** The 0.1.1 fix did not work.
@@ -15,6 +19,19 @@ The entries below are written by hand until then.
   `sf-mcp`. The package now declares exactly one bin, `sf-mcp-server`.
   `test/unit/packaging.test.ts` runs npm's rule against the real manifest, and asserts the
   aliased shape would fail, so this cannot regress silently.
+
+- **The README claimed 0.1.3 was published, and it is not.** npm is at 0.1.2. The status
+  block now says which version users actually get and that it is the broken one on Windows.
+  Four figures alongside it were stale as well: the test count, the suite duration and the
+  coverage table are re-measured, and the findings count now matches
+  `docs/USER-TESTING.md`.
+
+### Added
+
+- `test/unit/descriptions.test.ts`: every tool name a description mentions must be a
+  registered tool, and every flag it presents as this server's own must be one the config
+  parser accepts. A description is a string, so nothing else in the suite would notice it
+  pointing at a tool that does not exist.
 
 ### Documented, not fixed
 
