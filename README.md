@@ -3,13 +3,16 @@
 An MCP server that lets an LLM agent work with a Salesforce org without handing it your
 credentials and without any single answer being able to fill its context window.
 
-> **Status: 0.1.3, published to npm as `sf-mcp-server`.** 0.1.0 through 0.1.2 did not
-> start on Windows when an MCP client launched them; see
-> [First launch](#first-launch-read-this-before-configuring-a-client). `npm run check` is green — 27 files, 800 tests — and every tool has been driven
-> against a real org over a real MCP handshake: [`docs/ORG-VALIDATION.md`](docs/ORG-VALIDATION.md)
-> is the transcript, [`docs/USER-TESTING.md`](docs/USER-TESTING.md) the four-persona,
-> four-round bug hunt, the twenty-developer round against the published 0.1.0, and their
-> seventeen findings. Read
+> **Status: 0.1.2 is the latest on npm. 0.1.3 is built and tested but not yet
+> published.** 0.1.0 through 0.1.2 do not start on Windows when an MCP client launches
+> them, and 0.1.3 is the fix — until it is published, install from a clone or wait. See
+> [First launch](#first-launch-read-this-before-configuring-a-client).
+>
+> `npm run check` is green: 30 files, 838 tests. Every tool has been driven against a real
+> org over a real MCP handshake — [`docs/ORG-VALIDATION.md`](docs/ORG-VALIDATION.md) is the
+> transcript, and [`docs/USER-TESTING.md`](docs/USER-TESTING.md) is the testing history:
+> four personas over four rounds, twenty developer scenarios against the published 0.1.0,
+> ten more against 0.1.3, and the twenty findings they produced. Read
 > [Limitations](#limitations-and-known-gaps) before depending on it.
 
 ## The problem
@@ -78,7 +81,8 @@ npm install -g sf-mcp-server
 { "mcpServers": { "salesforce": { "command": "sf-mcp-server", "args": [] } } }
 ```
 
-**On Windows, 0.1.0 to 0.1.2 failed with `'sf-mcp' is not recognized`.** `npx <package>`
+**On Windows, 0.1.0 to 0.1.2 fail with `'sf-mcp' is not recognized`.** They are the
+versions currently on npm; 0.1.3 carries the fix and is not published yet. `npx <package>`
 does not run "the package"; it resolves a single bin name and runs that. When every bin
 entry points at the same file, npm returns the _first_ key rather than the one matching the
 package name. Those versions declared `sf-mcp` first, so npx tried to run `sf-mcp`
@@ -279,15 +283,15 @@ all.
 
 ### Test suite
 
-800 tests across 27 files; `npx vitest run` reported a duration of 4.74 s on the machine
+838 tests across 30 files; `npx vitest run` reported a duration of 3.16 s on the machine
 stated above. Coverage, from `npm run test:coverage`:
 
 | Metric     | Covered   | %     | CI floor |
 | ---------- | --------- | ----- | -------- |
-| Statements | 2560/2677 | 95.62 | 85       |
-| Branches   | 1723/1916 | 89.92 | 85       |
-| Functions  | 503/527   | 95.44 | 85       |
-| Lines      | 2312/2384 | 96.97 | 85       |
+| Statements | 2576/2693 | 95.65 | 85       |
+| Branches   | 1739/1932 | 90.01 | 85       |
+| Functions  | 506/530   | 95.47 | 85       |
+| Lines      | 2324/2396 | 96.99 | 85       |
 
 No test contacts a Salesforce org or an external service. The HTTP integration tests bind an
 ephemeral port on `127.0.0.1` and drive it from the same process; nothing leaves the machine.

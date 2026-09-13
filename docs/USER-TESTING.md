@@ -240,6 +240,31 @@ Developer 19's first attempt also showed that the org's `No such column` message
 user sees when the column exists but their user cannot see it; the `INVALID_FIELD`
 remediation now says so.
 
+## Round 6 — ten more people, against 0.1.3
+
+The twenty-developer round tested what was on npm. This round tested the tree that will
+become 0.1.3, and deliberately went where nobody had been: an empty auth store, parallel
+calls, cancellation, resource caching, hostile text, an oversized field, the SSE transport
+nobody had ever driven, and the repository's own documentation.
+
+| #   | Person                                   | What they did                                                                                   | Result                                                                                                                     |
+| --- | ---------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Follows the README's global-install path | `npm install -g <tarball>`, then a client spawning the bare `sf-mcp-server` command             | pass — on PATH, handshake fine. 31.4 s on the very first launch after install, 1.7–2.1 s warm; the clone is 1.5 s          |
+| 2   | Has never authenticated an org           | server started against an empty auth store                                                      | pass — `NO_ORGS_AUTHENTICATED`, and the remediation is the literal `sf org login web --alias <alias>`                      |
+| 3   | Reads the README against the code        | checked every claim, count and anchor                                                           | **Failed** — the status block said 0.1.3 was published when npm was at 0.1.2, and four figures were stale. **Finding 20.** |
+| 4   | An agent reading tool descriptions       | does every tool and flag a description names actually exist?                                    | pass — and now enforced by `descriptions.test.ts` rather than by reading                                                   |
+| 5   | Impatient client, six calls at once      | six tools in parallel on one server                                                             | pass — all six correct, 4.3 s wall for the set                                                                             |
+| 6   | Cancels a slow call                      | aborted a 90-second `run_apex_tests` after 1.5 s                                                | pass — aborted promptly, and the session was still healthy afterwards                                                      |
+| 7   | Reads the resources repeatedly           | each resource twice, then an unknown URI                                                        | pass — 650 ms then 2 ms, byte-identical; `org://nope` refused as not found                                                 |
+| 8   | Puts hostile text in a record            | quotes, a backslash, newline, tab, emoji and `<script>` through DML, read back, then by bind    | pass — round-trip byte-identical, and an injection attempt passed as a bind matched 0 rows                                 |
+| 9   | One enormous field value                 | an Account whose Description is 30,000 characters, queried at the default budget                | pass — `RESULT_TOO_LARGE` naming long text as the likely cause and what to do instead                                      |
+| 10  | Security reviewer, the HTTP surface      | the SSE fallback transport, session id, `DELETE /mcp`, reuse after delete, `PUT`, 404, bad JSON | pass — SSE connects in 50 ms and lists 9 tools; every odd request gets a correct status and a JSON-RPC error               |
+
+Two things worth recording that are not defects. Salesforce cannot filter on a long-text
+field at all, so person 8's bind query was refused by the org rather than by this server, and
+the org's own message says exactly that. And person 1's 31-second first launch is Windows
+indexing a freshly installed tree, not startup cost: the second launch took 1.7 seconds.
+
 ## Findings
 
 | #   | Found by    | Finding                                                                                                                                                                                              | Severity                                                    | Fixed                                                  | Where                                                                                               | Test that now catches it                                                                              |
