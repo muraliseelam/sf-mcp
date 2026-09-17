@@ -265,6 +265,43 @@ field at all, so person 8's bind query was refused by the org rather than by thi
 the org's own message says exactly that. And person 1's 31-second first launch is Windows
 indexing a freshly installed tree, not startup cost: the second launch took 1.7 seconds.
 
+## Launch check — every version through `npx`, spawned by the MCP SDK's stdio client
+
+Finding 14 had been seen once (round 5, row 1), with the Node and npm versions not recorded,
+and finding 19 was worked out from npm's bin-selection rule rather than seen in a run. So every
+published version, and 0.1.3 packed but not published, was started the way a client configured
+with `npx` starts it: `@modelcontextprotocol/sdk` 1.30.0's `StdioClientTransport` spawning
+`npx -y <spec>`, then `initialize` and `tools/list`. Windows, Node 24.19.0, npm 11.17.0.
+
+On 2026-09-17 the spawn used the SDK's default environment plus a new, empty npm cache for each
+version, so every launch downloaded and installed its dependencies first. The `initialize`
+timeout was raised to 300 s so that a slow install could not pass for a failed start. Each time
+runs from spawn to the `initialize` response, and the tool list followed within 0.1 s. The 0.1.3
+tarball was packed from `337b406`. The 2026-09-16 run used the same transport and `npx -y`
+spawn on the same machine; what its times span, and whether its npm cache was empty for 0.1.2
+and 0.1.3, were not recorded.
+
+| Spec                       | 2026-09-16                     | 2026-09-17, empty npm cache |
+| -------------------------- | ------------------------------ | --------------------------- |
+| `sf-mcp-server@0.1.0`      | started, 9 tools, 49.2 s, cold | started, 9 tools, 66.6 s    |
+| `sf-mcp-server@0.1.1`      | started, 9 tools, 57.1 s, cold | started, 9 tools, 54.6 s    |
+| `sf-mcp-server@0.1.2`      | started, 9 tools, 2.6 s        | started, 9 tools, 50.9 s    |
+| 0.1.3 as `file:<path>.tgz` | started, 9 tools, 4.2 s        | started, 9 tools, 53.4 s    |
+
+Nothing failed. The round 5 failure has not been reproduced, its cause has not been identified,
+and 0.1.3's single bin is not known to fix it. 0.1.1 announced itself as 0.1.0 in both runs,
+which is the bug fixed in 0.1.2.
+
+Two numbers bear on finding 18 without settling it. 0.1.0's 66.6 s is longer than the SDK's
+default request timeout (`DEFAULT_REQUEST_TIMEOUT_MSEC = 60000` in its `shared/protocol.js`),
+so a client left at that default would have timed out on that launch. And every launch on
+2026-09-17 was faster than the 96.9 s recorded for finding 18; why they differ has not been
+investigated.
+
+To repeat this with a local tarball, pass it to npx as `file:C:/path/x.tgz`. A bare path makes
+npx treat it as a command, and Windows opens the file. Keep the path short: cmd.exe has failed
+on very long ones.
+
 ## Findings
 
 | #   | Found by    | Finding                                                                                                                                                                                              | Severity                                                    | Fixed                                                  | Where                                                                                               | Test that now catches it                                                                              |
@@ -283,9 +320,9 @@ indexing a freshly installed tree, not startup cost: the second launch took 1.7 
 | 12  | tests       | A Tier 2 plan too large for the budget was issued a confirmation token before the runtime refused it                                                                                                 | Low — the token was never delivered                         | Yes                                                    | `assertPlanFits` in `src/tools/writeRuntime.ts`                                                     | `mutatingTools.test.ts` "refuses a plan that does not fit … nothing issued"                           |
 | 13  | tests       | An array-shaped execute-anonymous response was treated as a result object                                                                                                                            | Low                                                         | Yes                                                    | `normalizeExecuteAnonymous` in `src/salesforce/anonymousApex.ts`                                    | `anonymousApex.test.ts` "refuses a response that is not an object"                                    |
 | —   | A           | The README install block named an npm package that belongs to another project                                                                                                                        | Blocking for publish                                        | Yes                                                    | package renamed `sf-mcp-server`; README, DESIGN §16 Q2                                              | — (`npm view sf-mcp-server` returned 404 on 2026-09-11)                                               |
-| 14  | R5 #1       | On Windows, `npx -y sf-mcp-server` spawned by an MCP client fails with `'sf-mcp' is not recognized`                                                                                                  | **High** — the documented install does not start on Windows | Yes, in 0.1.3 (the 0.1.1 attempt was a no-op — see 19) | one bin named `sf-mcp-server`                                                                       | `packaging.test.ts` "resolves to the package name"                                                    |
+| 14  | R5 #1       | On Windows, `npx -y sf-mcp-server@0.1.0` spawned by an MCP client failed once with `'sf-mcp' is not recognized`; the Node and npm versions were not recorded, and it has not been reproduced         | **High** when it happens — how often it occurs is not known | No — not reproduced, and 0.1.3 is not proven to fix it | — (cause not identified; see the launch check above)                                                | — (`packaging.test.ts` checks which bin npx runs, not this failure)                                   |
 | 18  | R5 #1       | The first `npx` launch takes 96.9 s (378 packages) against the MCP SDK's 60 s startup timeout, so every new user's first client launch times out; 5.2 s warm                                         | **High** — the first impression is a timeout                | Documented, not fixed                                  | README "First launch": warm the cache once, or install globally                                     | — (measured, not asserted)                                                                            |
-| 19  | R5 #1 again | The 0.1.1 fix for finding 14 was a no-op: npm's `getBinFromManifest` returns the first bin key when all bins point at one file, so aliasing `sf-mcp-server` onto `sf-mcp` never changed what npx ran | **High** — shipped twice believing it was fixed             | Yes, in 0.1.3                                          | single bin; rule read from npm's source rather than inferred                                        | `packaging.test.ts` "would not resolve to the package name if a bin aliased the same file"            |
+| 19  | reading npm | 0.1.1's alias did not change what npx runs: npm's `getBinFromManifest` returns the first bin key when all bins point at one file, so npx still ran `sf-mcp`. Whether it caused finding 14 is unknown | Not established — no failure has been traced to it          | Yes, in 0.1.3                                          | single bin; rule read from npm's source; no run of 0.1.1 or 0.1.2 has failed                        | `packaging.test.ts` "would not resolve to the package name if a bin aliased the same file"            |
 | 15  | R5 #4       | `attributes` objects survived on relationship parents and subquery rows                                                                                                                              | Low — wasted tokens on every such row                       | Yes                                                    | `stripAttributes` recurses in `src/salesforce/query.ts`                                             | `tools.test.ts` "removes attributes from relationship objects and subquery rows"                      |
 | 16  | R5 #5       | A datetime bind was quoted, which the org refuses for date and datetime fields                                                                                                                       | High — the common "since when" query cannot be written      | Yes                                                    | `SOQL_DATE_LITERAL` in `src/soql/guard.ts`: an exact ISO-8601 date or datetime bind is written bare | `soqlGuard.test.ts` "writes an ISO-8601 date or datetime bind bare"                                   |
 | 17  | R5 #14      | An unparseable `modifiedSince` was silently ignored, listing every component as if it matched                                                                                                        | Medium — a filter that is not a filter                      | Yes                                                    | `assertTimestamp` in `src/tools/listMetadata.ts`, before any org call                               | `tools.test.ts` "refuses a modifiedSince that is not a timestamp"                                     |
