@@ -3,17 +3,17 @@
 An MCP server that lets an LLM agent work with a Salesforce org without handing it your
 credentials and without any single answer being able to fill its context window.
 
-> **Status: 0.1.2 is the latest on npm. 0.1.3 is built and tested but not yet
-> published.** 0.1.0 through 0.1.2 do not start on Windows when an MCP client launches
-> them, and 0.1.3 is the fix — until it is published, install from a clone or wait. See
-> [First launch](#first-launch-read-this-before-configuring-a-client).
+> **Status: this README describes 0.1.3.** `npm view sf-mcp-server version` shows which
+> version npm is serving. One failed launch on Windows is on record, of 0.1.0 by an MCP
+> client; a later launch check started 0.1.0 through 0.1.3 without a failure, and the cause
+> is not known. See [First launch](#first-launch-read-this-before-configuring-a-client).
 >
 > `npm run check` is green: 30 files, 838 tests. Every tool has been driven against a real
 > org over a real MCP handshake — [`docs/ORG-VALIDATION.md`](docs/ORG-VALIDATION.md) is the
 > transcript, and [`docs/USER-TESTING.md`](docs/USER-TESTING.md) is the testing history:
 > four personas over four rounds, twenty developer scenarios against the published 0.1.0,
-> ten more against 0.1.3, and the twenty findings they produced. Read
-> [Limitations](#limitations-and-known-gaps) before depending on it.
+> ten more against 0.1.3, the twenty findings they produced, and a launch check of every
+> version. Read [Limitations](#limitations-and-known-gaps) before depending on it.
 
 ## The problem
 
@@ -57,7 +57,7 @@ with `sf org list`. If the CLI cannot reach your org, neither can this: it imple
 
 ### First launch: read this before configuring a client
 
-Two things bite on first use, and one of them is not this package's fault.
+Two things to know on first use.
 
 **The first `npx` launch takes about 97 seconds.** It downloads and installs 378 packages —
 the Salesforce CLI libraries this server deliberately reuses rather than reimplementing.
@@ -81,14 +81,21 @@ npm install -g sf-mcp-server
 { "mcpServers": { "salesforce": { "command": "sf-mcp-server", "args": [] } } }
 ```
 
-**On Windows, 0.1.0 to 0.1.2 fail with `'sf-mcp' is not recognized`.** They are the
-versions currently on npm; 0.1.3 carries the fix and is not published yet. `npx <package>`
-does not run "the package"; it resolves a single bin name and runs that. When every bin
-entry points at the same file, npm returns the _first_ key rather than the one matching the
-package name. Those versions declared `sf-mcp` first, so npx tried to run `sf-mcp`
-regardless of what was typed. 0.1.3 declares exactly one bin, `sf-mcp-server`, and a test
-(`test/unit/packaging.test.ts`) runs npm's own rule against the manifest so the shape cannot
-regress.
+**On Windows, one launch failure is on record and its cause is not known.** In round 5 of
+[`docs/USER-TESTING.md`](docs/USER-TESTING.md), an MCP client starting
+`npx -y sf-mcp-server@0.1.0` failed with `'sf-mcp' is not recognized as an internal or
+external command`; the Node and npm versions were not recorded. The launch check in the same
+document had the MCP SDK's stdio client launch 0.1.0, 0.1.1, 0.1.2 and a packed 0.1.3 through
+`npx -y` on Windows (Node 24.19.0, npm 11.17.0), on 2026-09-16 and again on 2026-09-17 from
+empty npm caches: all four started both times. The failure has not been reproduced, so nothing
+in 0.1.3 is known to fix it. If you hit it, an issue that includes the output of
+`node --version` and `npm --version` would help.
+
+What 0.1.3 does change is which bin npx runs. `npx <package>` does not run "the package"; it
+resolves a single bin name and runs that, and when every bin entry points at the same file,
+npm returns the _first_ key rather than the one matching the package name. 0.1.0 to 0.1.2 list
+`sf-mcp` first, so npm's rule picks `sf-mcp` for all three. 0.1.3 declares exactly one bin,
+`sf-mcp-server`, and `test/unit/packaging.test.ts` runs npm's rule against the manifest.
 
 Client config, the whole thing:
 

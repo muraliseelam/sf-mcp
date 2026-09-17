@@ -10,20 +10,29 @@ Ten further developer scenarios, this time against 0.1.3 rather than a published
 (`docs/USER-TESTING.md`, round 6). Nine passed; the one failure was in this repository's own
 documentation.
 
+### Changed
+
+- **`npx -y sf-mcp-server` now runs a bin named after the package.** npm's
+  `getBinFromManifest` returns the _first_ bin key when every bin entry points at the same
+  file, without looking for the one matching the package name, so for 0.1.0 to 0.1.2 it picks
+  `sf-mcp`; the `sf-mcp-server` alias added in 0.1.1 did not change that. The package now
+  declares exactly one bin, `sf-mcp-server`, and `test/unit/packaging.test.ts` runs npm's rule
+  against the real manifest.
+
+  This is not a proven fix for the Windows launch failure described in the 0.1.1 entry below.
+  That failure was seen once, against 0.1.0, with the Node and npm versions not recorded, and
+  its cause has not been identified. In the launch check in `docs/USER-TESTING.md`, 0.1.0,
+  0.1.1, 0.1.2 and a packed 0.1.3 all started when the MCP SDK's stdio client launched them
+  through `npx -y` on Windows (Node 24.19.0, npm 11.17.0), on 2026-09-16 and again on
+  2026-09-17. That includes npm 11.17.0 running 0.1.0, whose only bin is named differently
+  from the package, which the 0.1.1 entry says npm 11 could not do.
+
 ### Fixed
 
-- **`npx -y sf-mcp-server` still did not start on Windows.** The 0.1.1 fix did not work.
-  npm's `getBinFromManifest` short-circuits when every bin entry points at the same file and
-  returns the _first_ key, without ever looking for the one matching the package name — so
-  adding `sf-mcp-server` as an alias of `sf-mcp` changed nothing, and npx kept trying to run
-  `sf-mcp`. The package now declares exactly one bin, `sf-mcp-server`.
-  `test/unit/packaging.test.ts` runs npm's rule against the real manifest, and asserts the
-  aliased shape would fail, so this cannot regress silently.
-
-- **The README claimed 0.1.3 was published, and it is not.** npm is at 0.1.2. The status
-  block now says which version users actually get and that it is the broken one on Windows.
-  Four figures alongside it were stale as well: the test count, the suite duration and the
-  coverage table are re-measured, and the findings count now matches
+- **The README claimed 0.1.3 was published before it was.** The status block now says which
+  version the README describes and how to check what npm serves, so publishing cannot make it
+  wrong. Four figures alongside it were stale as well: the test count, the suite duration and
+  the coverage table are re-measured, and the findings count now matches
   `docs/USER-TESTING.md`.
 
 ### Added

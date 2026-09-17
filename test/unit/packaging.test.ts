@@ -1,7 +1,7 @@
 /**
- * What `npx` will actually run. Packaging, not behaviour — but a packaging
- * mistake here means the documented install does not start at all, which is
- * how 0.1.0 through 0.1.2 shipped broken on Windows.
+ * What `npx` will actually run. Packaging, not behaviour — but the documented
+ * install is `npx -y sf-mcp-server`, so the bin npm picks is the command every
+ * client configured that way ends up running.
  *
  * `npx sf-mcp-server` does not run "the package". It resolves one bin name and
  * runs that, using this rule from npm's own `libnpmexec/lib/get-bin-from-manifest.js`:
@@ -21,13 +21,18 @@
  * written first. 0.1.1 added a second bin, `sf-mcp-server`, aliasing the same
  * file as `sf-mcp`, on the assumption that npm would prefer the one matching
  * the package. It does not. The set had one distinct value, so npm kept
- * returning `sf-mcp`, and every MCP client on Windows died with
- * `'sf-mcp' is not recognized as an internal or external command`.
+ * returning `sf-mcp`.
+ *
+ * Whether that caused the one Windows launch failure on record (`'sf-mcp' is
+ * not recognized`, round 5 in docs/USER-TESTING.md) is not known. In the launch
+ * check recorded there, 0.1.0 to 0.1.2 all started through `npx -y` on Windows.
+ * A single bin makes npm's answer independent of key order; it is not a proven
+ * fix for that failure.
  *
  * The test below runs npm's rule against this package's real manifest and
  * requires the answer to be the package's own name. An alias added later — or
- * a bin renamed, or the package renamed — fails here rather than on a user's
- * machine.
+ * a bin renamed, or the package renamed — changes what npx runs, and fails here
+ * before it ships.
  */
 
 import { readFileSync } from 'node:fs';
@@ -60,8 +65,8 @@ describe('what npx runs', () => {
   });
 
   it('would not resolve to the package name if a bin aliased the same file', () => {
-    // The exact shape 0.1.1 and 0.1.2 shipped. Kept as a live demonstration
-    // that the rule above is the one that bit us, not a guess about npm.
+    // The exact shape 0.1.1 and 0.1.2 shipped (`npm view sf-mcp-server@0.1.2 bin`).
+    // Kept to show what the rule does with it: npx runs `sf-mcp`, not the package name.
     const aliased: Manifest = {
       name: 'sf-mcp-server',
       version: '0.0.0',
