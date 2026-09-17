@@ -277,7 +277,8 @@ On 2026-09-17 the spawn used the SDK's default environment plus a new, empty npm
 version, so every launch downloaded and installed its dependencies first. The `initialize`
 timeout was raised to 300 s so that a slow install could not pass for a failed start. Each time
 runs from spawn to the `initialize` response, and the tool list followed within 0.1 s. The 0.1.3
-tarball was packed from `8066508`. The 2026-09-16 run used the same transport and `npx -y`
+tarball was packed from `de362f4` after `npm run check` had built it, and launched on its own
+after the other three. The 2026-09-16 run used the same transport and `npx -y`
 spawn on the same machine; what its times span, and whether its npm cache was empty for 0.1.2
 and 0.1.3, were not recorded.
 
@@ -286,7 +287,7 @@ and 0.1.3, were not recorded.
 | `sf-mcp-server@0.1.0`      | started, 9 tools, 49.2 s, cold | started, 9 tools, 66.6 s    |
 | `sf-mcp-server@0.1.1`      | started, 9 tools, 57.1 s, cold | started, 9 tools, 54.6 s    |
 | `sf-mcp-server@0.1.2`      | started, 9 tools, 2.6 s        | started, 9 tools, 50.9 s    |
-| 0.1.3 as `file:<path>.tgz` | started, 9 tools, 4.2 s        | started, 9 tools, 53.4 s    |
+| 0.1.3 as `file:<path>.tgz` | started, 9 tools, 4.2 s        | started, 9 tools, 58.2 s    |
 
 Nothing failed. The round 5 failure has not been reproduced, its cause has not been identified,
 and 0.1.3's single bin is not known to fix it. 0.1.1 announced itself as 0.1.0 in both runs,
