@@ -4,7 +4,8 @@ An MCP server that lets an LLM agent work with a Salesforce org without handing 
 credentials and without any single answer being able to fill its context window.
 
 > **Status: this README describes 0.1.3.** `npm view sf-mcp-server version` shows which
-> version npm is serving. One failed launch on Windows is on record, of 0.1.0 by an MCP
+> version npm is serving. 0.1.3 no longer installs the `sf-mcp` command that 0.1.0 to 0.1.2
+> did; run `sf-mcp-server`. One failed launch on Windows is on record, of 0.1.0 by an MCP
 > client; a later launch check started 0.1.0 through 0.1.3 without a failure, and the cause
 > is not known. See [First launch](#first-launch-read-this-before-configuring-a-client).
 >
@@ -96,6 +97,8 @@ resolves a single bin name and runs that, and when every bin entry points at the
 npm returns the _first_ key rather than the one matching the package name. 0.1.0 to 0.1.2 list
 `sf-mcp` first, so npm's rule picks `sf-mcp` for all three. 0.1.3 declares exactly one bin,
 `sf-mcp-server`, and `test/unit/packaging.test.ts` runs npm's rule against the manifest.
+0.1.0 to 0.1.2 also installed a command named `sf-mcp`; 0.1.3 does not, so a client config or
+script that runs `sf-mcp`, for example after `npm install -g`, needs `sf-mcp-server` instead.
 
 Client config, the whole thing:
 

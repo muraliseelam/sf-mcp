@@ -10,6 +10,14 @@ Ten further developer scenarios, this time against 0.1.3 rather than a published
 (`docs/USER-TESTING.md`, round 6). Nine passed; the one failure was in this repository's own
 documentation.
 
+### Removed
+
+- **The `sf-mcp` command. This is a breaking change.** 0.1.0, 0.1.1 and 0.1.2 all install a
+  command named `sf-mcp` (`npm view sf-mcp-server@<version> bin`), and the 0.1.1 entry below
+  says it stays. 0.1.3 declares only `sf-mcp-server`, so anything that runs `sf-mcp` — a
+  client config written after `npm install -g sf-mcp-server`, for example — has to run
+  `sf-mcp-server` instead. A client config that runs `npx -y sf-mcp-server` is unaffected.
+
 ### Changed
 
 - **`npx -y sf-mcp-server` now runs a bin named after the package.** npm's
