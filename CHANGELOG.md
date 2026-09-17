@@ -41,7 +41,7 @@ documentation.
   gives two ways round it (warm the cache once, or install globally and point the client at
   the binary). Shrinking the dependency tree is the real fix and is not attempted here.
 
-## 0.1.2 — unreleased
+## 0.1.2 — 2026-09-12
 
 ### Fixed
 
