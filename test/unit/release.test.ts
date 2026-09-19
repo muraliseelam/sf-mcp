@@ -64,6 +64,17 @@ describe('.releaserc.json', () => {
     expect(changelog.startsWith(title as string)).toBe(true);
   });
 
+  // semantic-release has no notion of 0.x: a breaking change takes it straight to 1.0.0.
+  // That is wrong for a package that is still 0.x, and it is not hypothetical — the first
+  // automated run computed 1.0.0 from a commit body whose wrapped prose began with the
+  // words "breaking change", because the parser matches note keywords case-insensitively.
+  // While this package is below 1.0.0, a breaking change is a minor bump.
+  it('keeps a breaking change to a minor bump while the package is 0.x', () => {
+    expect(optionsOf('@semantic-release/commit-analyzer')['releaseRules']).toEqual([
+      { breaking: true, release: 'minor' },
+    ]);
+  });
+
   it('commits back every file a release rewrites', () => {
     expect(optionsOf('@semantic-release/git')['assets']).toEqual([
       'CHANGELOG.md',

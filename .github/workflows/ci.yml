@@ -53,6 +53,39 @@ jobs:
       - name: Smoke-test the built entry point
         run: node dist/bin/sf-mcp.js --help
 
+  # A commit body line that merely *starts with* the words "breaking change" is read as a
+  # BREAKING CHANGE footer: conventional-commits-parser matches its note keywords
+  # case-insensitively. That is not hypothetical — wrapped prose in a `ci:` commit body
+  # ("…one of which shipped a / breaking change with no flag on it…") is what made the
+  # first automated release compute 1.0.0. A deliberate break is the uppercase footer.
+  commit-messages:
+    name: no accidental breaking-change footers
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check every commit this pull request adds
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bad=0
+          git rev-list "$BASE".."$HEAD" > shas.txt
+          while read -r sha; do
+            body=$(git log -1 --format=%B "$sha")
+            if printf '%s\n' "$body" | grep -qiE '^[[:space:]*]*breaking[ -]change'; then
+              if ! printf '%s\n' "$body" | grep -qE '^BREAKING[ -]CHANGE: '; then
+                echo "::error::$sha has a line that parses as a BREAKING CHANGE footer but is not one:"
+                printf '%s\n' "$body" | grep -inE '^[[:space:]*]*breaking[ -]change'
+                bad=1
+              fi
+            fi
+          done < shas.txt
+          exit $bad
+
   # The runtime floor `engines.node` promises, exactly. No dev tooling runs
   # here — only what a user's machine runs: the built server, started, answering
   # an MCP initialize on stdio with no org configured. The floor is 22.19.0
