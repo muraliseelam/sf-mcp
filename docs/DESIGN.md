@@ -861,8 +861,10 @@ and §17 for the gate defect that completing them found.
 **Q2. ANSWERED 2026-09-12 — `sf-mcp-server`, unscoped, same package.** The name `sf-mcp`
 belongs to another project on npm (`sf-mcp@1.3.2`, a wrapper around the `sf` CLI). The
 `@muraliseelam` scope is not available to this npm login (`npm org ls muraliseelam` → 403).
-`npm view sf-mcp-server` returned E404 on 2026-09-11. The binary stays `sf-mcp` and the
-`sf` plugin ships from the same package. 0.1.0 was published on 2026-09-12.
+`npm view sf-mcp-server` returned E404 on 2026-09-11. The binary was `sf-mcp` through 0.1.2;
+0.1.3 replaced it with a single bin named after the package, `sf-mcp-server`, which is a
+breaking change recorded in the changelog. The `sf` plugin ships from the same package. 0.1.0
+was published on 2026-09-12 and 0.1.3 on 2026-09-19.
 
 **Q3. ANSWERED 2026-09-12 — keep `@salesforce/apex-node`.** `execute_anonymous_apex` uses
 its `ExecuteService`, which is the SOAP call that returns the debug log; the Tooling REST
