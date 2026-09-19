@@ -488,7 +488,15 @@ cap, not an assumption about the caller.
 ## Contributing
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md). `npm run check` (lint + format + typecheck + test +
-build) must be green, and CI additionally enforces the coverage floor.
+build + a check on what `npm pack` would publish) must be green, and CI additionally enforces
+the coverage floor.
+
+**Releases are automated but unarmed.** `.github/workflows/release.yml` runs semantic-release
+on every push to `main`: it reads the Conventional Commits since the last `vX.Y.Z` tag, decides
+the version, writes the changelog, publishes to npm and creates the GitHub release. It is
+skipped — not failed — until someone adds an `NPM_TOKEN` repository secret, which is the one
+step a maintainer has to take deliberately. 0.1.0 to 0.1.3 were published by hand; their tags
+were reconstructed from the `gitHead` each version recorded on npm.
 
 [`docs/DESIGN.md`](docs/DESIGN.md) is the specification, and it is worth reading before the
 code: §7 (context discipline) and §8 (the safety model) are the two things that make this
