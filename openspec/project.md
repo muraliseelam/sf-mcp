@@ -168,7 +168,8 @@ expiry → `CONFIRMATION_EXPIRED`, absent → `CONFIRMATION_REQUIRED`.
   an assistant, no session links, no generated-by lines in code or docs. The author is the
   person who reviewed and committed the change.
 - **Salesforce:** `sf` CLI v2 plugin architecture (`@salesforce/sf-plugins-core`), never
-  sfdx v7 style. `@salesforce/core` for auth, `jsforce` for Metadata/Tooling API. Support
+  sfdx v7 style. `@salesforce/core` for auth and its Connection, which is how the
+  Metadata and Tooling APIs are reached. Support
   source-tracked **and** non-tracked orgs. Design for 10,000+ components and 5,000+ Apex
   classes — nothing O(n²) over components. Batch Metadata API calls; surface
   remaining-limit information rather than failing opaquely.

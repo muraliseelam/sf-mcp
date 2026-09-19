@@ -52,8 +52,9 @@ sf plugins install sf-mcp-server
 sf mcp start
 ```
 
-Requires Node ≥ 22.19 (jsforce's HTTP client, undici 8, runs on nothing older — 0.1.0 and
-0.1.1 claimed 20.11 and were wrong) and an org the Salesforce CLI can already resolve — check
+Requires Node ≥ 22.19 (the Salesforce client's HTTP layer, undici 8, runs on nothing older —
+0.1.0 and 0.1.1 claimed 20.11 and were wrong) and an org the Salesforce CLI can already
+resolve — check
 with `sf org list`. If the CLI cannot reach your org, neither can this: it implements no login of its own.
 
 ### First launch: read this before configuring a client
@@ -441,8 +442,8 @@ and the `sf` plugin path have been driven against a real org, and the transcript
 [`docs/ORG-VALIDATION.md`](docs/ORG-VALIDATION.md). That document also lists what was not
 exercised: a 900-field object, content-mode `diff_orgs`, an org whose type cannot be
 determined, a rate-limited org, an expired session, a permission-restricted user, the SSE
-fallback transport, and anything other than Windows. The adapter to `@salesforce/core`,
-`jsforce` and `source-deploy-retrieve` is still exercised by no unit test, by design; the
+fallback transport, and anything other than Windows. The adapter to `@salesforce/core` and
+`source-deploy-retrieve` is still exercised by no unit test, by design; the
 scripted run is its evidence.
 
 **The token estimator has not been validated against a real tokenizer.** `ceil(utf8Bytes /
