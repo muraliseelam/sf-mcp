@@ -309,6 +309,33 @@ To repeat this with a local tarball, pass it to npx as `file:C:/path/x.tgz`. A b
 npx treat it as a command, and Windows opens the file. Keep the path short: cmd.exe has failed
 on very long ones.
 
+## Finding 11, traced — the request shape that never answers
+
+Finding 11 had been open since 2026-09-12: `run_apex_tests` for a class that does not exist
+answered nothing within the client's 60-second timeout, twice, on a freshly created scratch org
+with no Apex in it, and 783 ms every time after a class was deployed. It did not reproduce
+afterwards, so no cause was established and the finding was left open rather than closed.
+
+It reproduces every time on a fresh org. Measured on 2026-09-19 against a scratch org created
+that morning, always asking for `NoSuchTestClass`, a class that does not exist:
+
+| What made the call                                                | Result                                    |
+| ----------------------------------------------------------------- | ----------------------------------------- |
+| this server, three attempts, 180 s client timeout                 | no answer at all, 180 s every time        |
+| `org_limits` then `list_apex_classes`, same server, same org      | 0.9 s and 0.1 s                           |
+| `sf apex run test --class-names NoSuchTestClass`                  | refused in 11.3 s, most of it CLI startup |
+| `@salesforce/core` and jsforce directly, `tests: [{ className }]` | refused in 0.2 s, `INVALID_INPUT`         |
+| the same call, comma-separated `classNames` string                | never answered; still open at 150 s       |
+
+So it is not the org, not authentication, not the libraries and not this server's polling: the
+Tooling API's `runTestsAsynchronous` does not answer when a class name that does not exist
+arrives as its comma-separated `classNames` form, and refuses the same name in about a second
+when it arrives as `tests: [{ className }]`. This server sent the first form.
+
+`buildEnqueueRequest` now sends the second. The call that hung three times for 180 s answers in
+0.2 s with `NOT_FOUND … This class name's value is invalid: NoSuchTestClass`, and
+`writeTools.test.ts` asserts the comma-separated form cannot come back.
+
 ## Findings
 
 | #   | Found by    | Finding                                                                                                                                                                                              | Severity                                                    | Fixed                                                  | Where                                                                                               | Test that now catches it                                                                              |
@@ -323,7 +350,7 @@ on very long ones.
 | 8   | B           | Missing test class rendered as "retry"                                                                                                                                                               | Medium (same root as 1)                                     | Yes                                                    | as 1 (`INVALID_INPUT`)                                                                              | `errors.test.ts` "Invalid ID or name"                                                                 |
 | 9   | C           | `explain_flow`: flows with `<startElementReference>` were all-unreachable, and any join was labelled a loop                                                                                          | High — wrong explanation of a flow                          | Yes                                                    | `src/flow/parse.ts` (`extractStartTarget`), `src/flow/explain.ts` (DFS back edges)                  | `flow.test.ts` "starts from <startElementReference>", "does not call a join a loop"                   |
 | 10  | B           | An error with an empty message rendered as `… failed the request: ` and nothing                                                                                                                      | Low                                                         | Yes                                                    | `classifyOrgError` fallback detail                                                                  | `errors.test.ts` "never renders an empty detail"                                                      |
-| 11  | B           | `run_apex_tests` on a missing class did not answer within 60 s, twice, before any Apex existed; 783 ms every time after                                                                              | Medium — an agent stuck; **cause not established**          | No                                                     | —                                                                                                   | — (recorded in ORG-VALIDATION.md; the SDK client's own timeout is the current backstop)               |
+| 11  | B           | `run_apex_tests` on a missing class did not answer within 60 s, twice, before any Apex existed; 783 ms every time after. Traced 2026-09-19 to the comma-separated `classNames` request shape         | Medium — an agent stuck; **cause established**              | Yes, on 2026-09-19: the request names a tests array    | `buildEnqueueRequest` sends `tests: [{ className }]` rather than a `classNames` string              | `writeTools.test.ts` "names classes as a tests array, never as a comma-separated classNames string"   |
 | 12  | tests       | A Tier 2 plan too large for the budget was issued a confirmation token before the runtime refused it                                                                                                 | Low — the token was never delivered                         | Yes                                                    | `assertPlanFits` in `src/tools/writeRuntime.ts`                                                     | `mutatingTools.test.ts` "refuses a plan that does not fit … nothing issued"                           |
 | 13  | tests       | An array-shaped execute-anonymous response was treated as a result object                                                                                                                            | Low                                                         | Yes                                                    | `normalizeExecuteAnonymous` in `src/salesforce/anonymousApex.ts`                                    | `anonymousApex.test.ts` "refuses a response that is not an object"                                    |
 | —   | A           | The README install block named an npm package that belongs to another project                                                                                                                        | Blocking for publish                                        | Yes                                                    | package renamed `sf-mcp-server`; README, DESIGN §16 Q2                                              | — (`npm view sf-mcp-server` returned 404 on 2026-09-11)                                               |
