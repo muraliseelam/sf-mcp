@@ -299,6 +299,12 @@ so a client left at that default would have timed out on that launch. And every 
 2026-09-17 was faster than the 96.9 s recorded for finding 18; why they differ has not been
 investigated.
 
+After 0.1.3 was published, on 2026-09-19, `npx -y sf-mcp-server` with an empty npm cache
+resolved 0.1.3 from the registry and started: 9 tools, 115.4 s from spawn. That is finding
+18's first-launch cost again, nearly twice the SDK's default timeout, and it shows the times
+above are not an upper bound — the same work took anywhere from 50.9 s to 115.4 s on one
+machine.
+
 To repeat this with a local tarball, pass it to npx as `file:C:/path/x.tgz`. A bare path makes
 npx treat it as a command, and Windows opens the file. Keep the path short: cmd.exe has failed
 on very long ones.
