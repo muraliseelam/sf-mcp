@@ -25,7 +25,7 @@
     }
   },
   "bin": {
-    "sf-mcp-server": "./dist/bin/sf-mcp.js"
+    "sf-mcp-server": "dist/bin/sf-mcp.js"
   },
   "files": [
     "dist"
