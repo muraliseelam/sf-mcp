@@ -50,7 +50,6 @@
     "@salesforce/sf-plugins-core": "13.0.4",
     "@salesforce/source-deploy-retrieve": "13.3.1",
     "fast-xml-parser": "5.11.1",
-    "jsforce": "3.10.25",
     "zod": "4.5.4"
   },
   "devDependencies": {

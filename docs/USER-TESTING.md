@@ -297,7 +297,9 @@ Two numbers bear on finding 18 without settling it. 0.1.0's 66.6 s is longer tha
 default request timeout (`DEFAULT_REQUEST_TIMEOUT_MSEC = 60000` in its `shared/protocol.js`),
 so a client left at that default would have timed out on that launch. And every launch on
 2026-09-17 was faster than the 96.9 s recorded for finding 18; why they differ has not been
-investigated.
+investigated. Removing the unused `jsforce` dependency on 2026-09-19 took the runtime tree from
+484 packages and 150 MB to 435 and 92 MB, and a cold launch of the result took 79.6 s — inside
+the spread above, so the download is smaller but no launch-time claim follows from one run.
 
 After 0.1.3 was published, on 2026-09-19, `npx -y sf-mcp-server` with an empty npm cache
 resolved 0.1.3 from the registry and started: 9 tools, 115.4 s from spawn. That is finding
