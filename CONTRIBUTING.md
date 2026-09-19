@@ -7,7 +7,7 @@ npm install
 npm run check    # lint + format + typecheck + test + build — this is what CI runs
 ```
 
-Node 22.19 or later, for the server and the tooling alike: jsforce's HTTP client (undici 8) declares that floor, and CI proves it by starting the built server on exactly 22.19.0. `npm run build` emits `dist/`; `node dist/bin/sf-mcp.js --help` is the
+Node 22.19 or later, for the server and the tooling alike: the Salesforce client's HTTP layer (undici 8, reached through `@jsforce/jsforce-node`) declares that floor, and CI proves it by starting the built server on exactly 22.19.0. `npm run build` emits `dist/`; `node dist/bin/sf-mcp.js --help` is the
 quickest way to confirm a change did not break the entry point.
 
 ## Where code goes
