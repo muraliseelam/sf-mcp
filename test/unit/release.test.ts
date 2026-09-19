@@ -84,8 +84,20 @@ describe('the version lifecycle script', () => {
 
 describe('the release workflow', () => {
   it('is unarmed: the release job is skipped unless NPM_TOKEN exists', () => {
-    expect(workflow).toContain("armed=${{ secrets.NPM_TOKEN != '' }}");
+    expect(workflow).toContain('NPM_TOKEN: ${{ secrets.NPM_TOKEN }}');
     expect(workflow).toContain("if: needs.armed.outputs.armed == 'true'");
+  });
+
+  // GitHub refuses to parse a workflow that reads `secrets` from an `if`, and reports
+  // it as a run that failed in 0 s having started no jobs at all. The first version of
+  // this file did exactly that and reached main, because nothing here looked.
+  it('never reads secrets from an if condition, which GitHub refuses to parse', () => {
+    const conditions = workflow.split(/\r?\n/).filter((line) => /^\s*(- )?if:/.test(line));
+
+    expect(conditions.length).toBeGreaterThan(0);
+    for (const condition of conditions) {
+      expect(condition).not.toContain('secrets.');
+    }
   });
 
   it('fetches the whole history, which semantic-release needs to find the last tag', () => {
