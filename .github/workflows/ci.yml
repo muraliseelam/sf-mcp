@@ -56,7 +56,7 @@ jobs:
   # The runtime floor `engines.node` promises, exactly. No dev tooling runs
   # here — only what a user's machine runs: the built server, started, answering
   # an MCP initialize on stdio with no org configured. The floor is 22.19.0
-  # because jsforce 3.10 depends on undici 8, whose own `engines` says so; on
+  # because @jsforce/jsforce-node depends on undici 8, whose own `engines` says so; on
   # 20.11 the built server died at startup with "markAsUncloneable is not a
   # function" the first time this job ran.
   runtime-floor:
