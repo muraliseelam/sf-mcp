@@ -40,7 +40,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "bench": "vitest run --config vitest.bench.config.ts",
-    "check": "npm run lint && npm run format && npm run typecheck && npm run test && npm run build"
+    "check": "npm run lint && npm run format && npm run typecheck && npm run test && npm run build && node scripts/pack-check.mjs",
+    "version": "node scripts/sync-version.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
@@ -54,12 +55,19 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@semantic-release/changelog": "7.0.0",
+    "@semantic-release/commit-analyzer": "13.0.1",
+    "@semantic-release/git": "11.0.1",
+    "@semantic-release/github": "12.0.9",
+    "@semantic-release/npm": "13.1.5",
+    "@semantic-release/release-notes-generator": "14.1.1",
     "@types/node": "22.20.1",
     "@typescript-eslint/eslint-plugin": "8.69.0",
     "@typescript-eslint/parser": "8.69.0",
     "@vitest/coverage-v8": "5.0.0",
     "eslint": "10.10.0",
     "prettier": "3.6.2",
+    "semantic-release": "25.0.9",
     "tsup": "8.5.0",
     "typescript": "5.9.3",
     "vitest": "5.0.0"
