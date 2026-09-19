@@ -70,7 +70,7 @@ describe('what npx runs', () => {
     const aliased: Manifest = {
       name: 'sf-mcp-server',
       version: '0.0.0',
-      bin: { 'sf-mcp': './dist/bin/sf-mcp.js', 'sf-mcp-server': './dist/bin/sf-mcp.js' },
+      bin: { 'sf-mcp': 'dist/bin/sf-mcp.js', 'sf-mcp-server': 'dist/bin/sf-mcp.js' },
     };
 
     expect(binNpxWouldRun(aliased)).toBe('sf-mcp');
@@ -84,7 +84,7 @@ describe('what npx runs', () => {
   it('points that bin at a file the build actually emits', () => {
     const target = manifest.bin?.['sf-mcp-server'];
 
-    expect(target).toBe('./dist/bin/sf-mcp.js');
+    expect(target).toBe('dist/bin/sf-mcp.js');
     // `files` must ship it, or the bin is a dangling reference once published.
     expect(manifest.files).toContain('dist');
   });
