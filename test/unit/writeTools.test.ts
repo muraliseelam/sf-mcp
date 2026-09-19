@@ -604,9 +604,21 @@ describe('deploy_validate at hostile scale', () => {
 describe('buildEnqueueRequest', () => {
   it('defaults to RunSpecifiedTests when classes are named', () => {
     expect(buildEnqueueRequest({ classNames: ['A', 'B'] })).toEqual({
-      classNames: 'A,B',
+      tests: [{ className: 'A' }, { className: 'B' }],
       testLevel: 'RunSpecifiedTests',
     });
+  });
+
+  // Finding 11. The Tooling API accepts both shapes, but only one of them answers:
+  // measured on 2026-09-19 against a scratch org with no Apex, a class name that does
+  // not exist was refused in 1.2 s as `tests: [{ className }]` and never answered at
+  // all — still open at 150 s — as a comma-separated `classNames` string. A typo must
+  // not hang the caller, so the comma-separated form must never come back.
+  it('names classes as a tests array, never as a comma-separated classNames string', () => {
+    const request = buildEnqueueRequest({ classNames: ['A', 'B'] });
+
+    expect(request).not.toHaveProperty('classNames');
+    expect(request.tests).toEqual([{ className: 'A' }, { className: 'B' }]);
   });
 
   it('defaults to RunLocalTests when nothing is named', () => {
@@ -710,7 +722,7 @@ describe('run_apex_tests', () => {
     expect(envelope.data.enqueued).toBe(true);
     expect(envelope.data.nextStep).toContain('enqueues nothing');
     expect(h.provider.enqueuedTestRuns).toEqual([
-      { classNames: 'AccountServiceTest', testLevel: 'RunSpecifiedTests' },
+      { tests: [{ className: 'AccountServiceTest' }], testLevel: 'RunSpecifiedTests' },
     ]);
     expect(h.clock.delays).toEqual([]);
   });

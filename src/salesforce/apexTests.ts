@@ -44,8 +44,21 @@ const TEST_RUN_ID = /^707[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$/;
 export const TERMINAL_TEST_STATUSES = ['Completed', 'Failed', 'Aborted', 'Skipped'] as const;
 
 export interface EnqueueApexTestsRequest {
-  /** Comma-separated, as the Tooling API's `runTestsAsynchronous` wants it. */
-  classNames?: string;
+  /**
+   * One entry per class, which is the shape that answers.
+   *
+   * `runTestsAsynchronous` also accepts a comma-separated `classNames` string, and
+   * that form is what this server sent until finding 11 was traced to it. Measured on
+   * 2026-09-19 against a scratch org with no Apex in it, for a class that does not
+   * exist: `{ classNames: "NoSuchTestClass", testLevel: "RunSpecifiedTests" }` never
+   * answered at all — still open at 150 s — while
+   * `{ tests: [{ className: "NoSuchTestClass" }], … }` was refused in 1.2 s with
+   * `INVALID_INPUT`. Same org, same connection, same library, one request shape apart.
+   *
+   * So a typo in a class name used to hang the caller for as long as it was willing
+   * to wait. It now comes back as an error, which is what every other bad name does.
+   */
+  tests?: { className: string }[];
   suiteNames?: string;
   testLevel: ApexTestLevel;
 }
@@ -105,7 +118,7 @@ export function buildEnqueueRequest(input: EnqueueApexTestsInput): EnqueueApexTe
   }
 
   return {
-    ...(classNames.length > 0 ? { classNames: classNames.join(',') } : {}),
+    ...(classNames.length > 0 ? { tests: classNames.map((className) => ({ className })) } : {}),
     ...(suiteNames.length > 0 ? { suiteNames: suiteNames.join(',') } : {}),
     testLevel,
   };

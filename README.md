@@ -452,12 +452,14 @@ README therefore states no bytes-per-token accuracy figure. If the true ratio is
 3.4 for your content, responses will be larger in tokens than the budget implies. It is one
 constant in `src/context/budget.ts`.
 
-**One unexplained hang.** Twice, on a freshly created scratch org with no Apex in it,
-`run_apex_tests` for a class that did not exist produced no response within the client's
-60-second timeout; after a class was deployed it answered in under a second every time, and
-the org itself answers the underlying call in 328 ms. The cause was not established
-(finding 11 in [`docs/USER-TESTING.md`](docs/USER-TESTING.md)). This server has no
-per-call deadline of its own; the MCP client's timeout is the backstop.
+**A hang that is now explained.** `run_apex_tests` for a class that does not exist used to
+produce no response at all on an org with no Apex in it. The Tooling API's
+`runTestsAsynchronous` never answers when such a name arrives as its comma-separated
+`classNames` form, and refuses it in about a second when it arrives as
+`tests: [{ className }]`; this server sent the first form until 2026-09-19 (finding 11 in
+[`docs/USER-TESTING.md`](docs/USER-TESTING.md), with the measurements). It still has no
+per-call deadline of its own, so the MCP client's timeout remains the backstop for anything
+else an org declines to answer.
 
 **MCP clients time out.** The SDK's default request timeout is 60 seconds. A `wait` larger
 than that on `deploy_validate` or `run_apex_tests` will outlive a client that does not reset
