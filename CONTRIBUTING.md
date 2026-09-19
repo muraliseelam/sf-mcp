@@ -83,6 +83,12 @@ Breaking changes take a `!` and a `BREAKING CHANGE:` footer. Changing a tool des
 a **user-visible change**, not a docs change: the description is the API a model sees at
 decision time (§9.1).
 
+**Never begin a body line with the words "breaking change".** The parser matches its note
+keywords case-insensitively and at the start of a line, so ordinary prose that happens to
+wrap onto a line starting "breaking change…" is read as the footer and releases a new
+version accordingly. That is how the first automated release computed 1.0.0 from a `ci:`
+commit. CI checks every commit in a pull request for it.
+
 ## Pull requests
 
 Small and reviewable beats complete. Say what a reviewer should look at first and what you
