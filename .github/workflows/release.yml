@@ -37,7 +37,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # `secrets` cannot be read in a job-level `if`, so the check is its own job.
+  # `secrets` cannot be read in a job-level `if`, so the check is its own job and the
+  # release job keys off its output.
+  #
+  # It cannot be read in a *step's* `if` either. The first version of this file did
+  # exactly that, and GitHub rejected the whole workflow before running anything: the
+  # run failed in 0 s with no jobs at all, on every push. `secrets` is available in a
+  # step's `env`, so the value is read there and the decision is made in the shell.
   armed:
     name: is NPM_TOKEN set
     runs-on: ubuntu-latest
@@ -45,10 +51,15 @@ jobs:
       armed: ${{ steps.check.outputs.armed }}
     steps:
       - id: check
-        run: echo "armed=${{ secrets.NPM_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
-
-      - if: ${{ secrets.NPM_TOKEN == '' }}
-        run: echo "No NPM_TOKEN secret, so the release job is skipped. See the comment at the top of this file to arm it."
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "armed=false" >> "$GITHUB_OUTPUT"
+            echo "No NPM_TOKEN secret, so the release job is skipped. See the comment at the top of this file to arm it."
+          fi
 
   release:
     name: semantic-release
