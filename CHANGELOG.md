@@ -7,25 +7,21 @@ including 0.1.4 was written by hand.
 
 # [0.2.0](https://github.com/muraliseelam/sf-mcp/compare/v0.1.3...v0.2.0) (2026-09-20)
 
-
 ### Bug Fixes
 
-* name Apex test classes as a tests array, so a bad name cannot hang ([d037c9c](https://github.com/muraliseelam/sf-mcp/commit/d037c9c2cb16e3d655a1f5541e86aada921d7ccb))
-
+- name Apex test classes as a tests array, so a bad name cannot hang ([d037c9c](https://github.com/muraliseelam/sf-mcp/commit/d037c9c2cb16e3d655a1f5541e86aada921d7ccb))
 
 ### Continuous Integration
 
-* automate releases with semantic-release, and check what npm pack ships ([e0d40fe](https://github.com/muraliseelam/sf-mcp/commit/e0d40fe43c38df567805b9e7470cd9ac3987c8e0))
-
+- automate releases with semantic-release, and check what npm pack ships ([e0d40fe](https://github.com/muraliseelam/sf-mcp/commit/e0d40fe43c38df567805b9e7470cd9ac3987c8e0))
 
 ### Performance Improvements
 
-* drop the unused jsforce dependency, 49 packages and 58 MB ([0860395](https://github.com/muraliseelam/sf-mcp/commit/08603953619eca483eb7db10d1abbf5689a6bb4a))
-
+- drop the unused jsforce dependency, 49 packages and 58 MB ([0860395](https://github.com/muraliseelam/sf-mcp/commit/08603953619eca483eb7db10d1abbf5689a6bb4a))
 
 ### BREAKING CHANGES
 
-* with no flag on it, is the argument for this.
+- with no flag on it, is the argument for this.
 
 .releaserc.json runs the standard plugin set from main, all six plugins
 pinned exactly. `npx semantic-release --dry-run` loads every one of them
@@ -33,19 +29,19 @@ and reports that it would publish nothing from this branch.
 
 Two things the plan did not account for:
 
-  - The changelog is hand-written and must stay that way below the new
-    entries. @semantic-release/changelog only preserves what it is told
-    is the title, so `changelogTitle` is the exact preamble the file
-    starts with, and a test fails if the two ever drift.
+- The changelog is hand-written and must stay that way below the new
+  entries. @semantic-release/changelog only preserves what it is told
+  is the title, so `changelogTitle` is the exact preamble the file
+  starts with, and a test fails if the two ever drift.
 
-  - semantic-release bumps package.json, but src/bin/sf-mcp.ts declares
-    its own VERSION and a test pins the two together, so an automated
-    release would have failed the build right after publishing. npm runs
-    `version` lifecycle scripts for the `npm version` call that
-    @semantic-release/npm/lib/prepare.js makes, so scripts/sync-version.mjs
-    now rewrites that constant, and the git plugin commits it. Verified
-    against npm rather than assumed: a probe package confirmed the script
-    runs and that npm_package_version is already the new version.
+- semantic-release bumps package.json, but src/bin/sf-mcp.ts declares
+  its own VERSION and a test pins the two together, so an automated
+  release would have failed the build right after publishing. npm runs
+  `version` lifecycle scripts for the `npm version` call that
+  @semantic-release/npm/lib/prepare.js makes, so scripts/sync-version.mjs
+  now rewrites that constant, and the git plugin commits it. Verified
+  against npm rather than assumed: a probe package confirmed the script
+  runs and that npm_package_version is already the new version.
 
 scripts/pack-check.mjs reads back what `npm pack --dry-run --json` plans
 to include and fails on anything outside the allowlist, anything matching
