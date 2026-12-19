@@ -7,7 +7,7 @@ abstract: >-
   to fill its context window. It borrows the Salesforce CLI's existing auth store rather
   than holding credentials of its own, returns every list as one bounded page with
   explicit truncation metadata, and requires a single-use confirmation token before any
-  side-effecting or mutating tool executes.
+  mutating tool executes.
 type: software
 authors:
   - family-names: Seelam
