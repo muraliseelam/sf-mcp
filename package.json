@@ -1,6 +1,7 @@
 {
   "name": "sf-mcp-server",
   "version": "0.2.0",
+  "mcpName": "io.github.muraliseelam/sf-mcp",
   "description": "MCP server exposing a Salesforce org to any MCP client, with hard context bounds on every response and zero credential handling of its own.",
   "license": "MIT",
   "type": "module",
