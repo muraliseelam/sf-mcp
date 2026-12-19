@@ -1,0 +1,19 @@
+{
+  "upload_type": "software",
+  "title": "sf-mcp: a Model Context Protocol server for Salesforce orgs with bounded responses and no credential handling",
+  "description": "sf-mcp is a Model Context Protocol (MCP) server that lets an LLM agent work with a Salesforce org without handing it credentials and without any single answer being able to fill its context window. It borrows the Salesforce CLI's existing auth store rather than holding credentials of its own, returns every list as one bounded page with explicit truncation metadata, and requires a single-use confirmation token before any side-effecting or mutating tool executes.",
+  "creators": [
+    {
+      "name": "Seelam, Murali Mohan Reddy"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "Model Context Protocol",
+    "MCP",
+    "Salesforce",
+    "LLM agents",
+    "context window",
+    "developer tooling"
+  ]
+}
